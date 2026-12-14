@@ -1,0 +1,59 @@
+import type { Feed, Notice } from "../shared/notice.ts";
+
+interface Row {
+  id: string;
+  payload: string;
+  published: string;
+  source: string;
+}
+
+async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed> {
+  const terms = ["withdrawn IS NULL"];
+  const values: string[] = [];
+  const query = params.get("q")?.trim().slice(0, 100);
+  const date = params.get("date");
+  const status = params.get("status");
+  const id = params.get("id");
+
+  if (id) {
+    terms.push("id = ?");
+    values.push(id);
+  }
+  if (query) {
+    terms.push(`instr(lower(train || ' ' || json_extract(payload, '$.name') || ' ' ||
+      json_extract(payload, '$.from') || ' ' || json_extract(payload, '$.to')), lower(?)) > 0`);
+    values.push(query);
+  }
+  if (date) {
+    terms.push(`? BETWEEN first_date AND last_date AND
+      (json_extract(payload, '$.rangeEnd') IS NOT NULL OR
+       EXISTS (SELECT 1 FROM json_each(payload, '$.dates') WHERE value = ?))`);
+    values.push(date, date);
+  }
+  if (status) {
+    terms.push("status = ?");
+    values.push(status);
+  }
+  const offset = Math.max(0, Math.min(100000, Number.parseInt(params.get("offset") || "0", 10) || 0));
+  const { results } = await db.prepare(`
+    SELECT id, payload, published, source FROM notices
+    WHERE ${terms.join(" AND ")}
+    ORDER BY published DESC, id DESC LIMIT 13 OFFSET ?
+  `).bind(...values, offset).all<Row>();
+
+  const items = results.slice(0, 12).map(({ payload, ...meta }) => ({
+    ...JSON.parse(payload) as Notice, ...meta,
+  }));
+  return { items, more: results.length > 12 };
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/api/notices" && request.method === "GET") {
+      const feed = await getNotices(env.DB, url.searchParams);
+      return Response.json(feed, { headers: { "Cache-Control": "no-store" } });
+    }
+    return new Response("Page not found", { status: 404 });
+  },
+} satisfies ExportedHandler<Env>;

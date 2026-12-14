@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.cloudflare/
+.wrangler/
+.dev.vars*
+.env*
+!.env.example
+*.log
+*.tsbuildinfo
+.DS_Store
+coverage/

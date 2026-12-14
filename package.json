@@ -1,0 +1,25 @@
+{
+  "name": "railrelay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "npm run db:local && cf dev",
+    "db:local": "cf d1 migrations apply e16de19c-d139-472a-bc8d-a317c143e725 --local",
+    "build": "npm run check && cf build",
+    "check": "cf workers types && tsc --noEmit && tsc -p tsconfig.worker.json"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.3",
+    "@fontsource-variable/space-grotesk": "^5.3.1",
+    "@fontsource/archivo-black": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "cf": "^1.1.0",
+    "lucide": "^1.91.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3"
+  }
+}
