@@ -11,6 +11,7 @@
     "db:local": "cf d1 migrations apply e16de19c-d139-472a-bc8d-a317c143e725 --local",
     "db:demo": "npm run db:local && cf d1 migrations apply e16de19c-d139-472a-bc8d-a317c143e725 --local --dir demo --table demo_migrations",
     "build": "npm run check && cf build",
+    "test": "node --test tests/*.test.mjs",
     "check": "cf workers types && tsc --noEmit && tsc -p tsconfig.worker.json"
   },
   "devDependencies": {

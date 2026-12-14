@@ -1,0 +1,154 @@
+import type { Notice } from "../shared/notice.ts";
+
+const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const monthPattern = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/gi;
+
+function iso(year: number, month: number, day: number): string {
+  const date = new Date(Date.UTC(year, month, day));
+  if (date.getUTCMonth() !== month || date.getUTCDate() !== day || year < 2000 || year > 2100) {
+    throw new Error("Check the calendar date.");
+  }
+  return date.toISOString().slice(0, 10);
+}
+
+function parseDates(value: string): Pick<Notice, "dates" | "rangeEnd"> {
+  const text = value.toLowerCase()
+    .replace(/(\d)(st|nd|rd|th)\b/g, "$1")
+    .replace(/\((?:mon|tues|wednes|thurs|fri|satur|sun)days?\)/g, "")
+    .replace(/\b(?:from|on)\b/g, "").trim();
+  const range = text.split(/\s+(?:to|through|-)\s+/);
+  if (range.length === 2) {
+    const [first, last] = range;
+    const allMonths = [...text.matchAll(monthPattern)];
+    const years = text.match(/\b20\d\d\b/g) || [];
+    if (!allMonths.length || !years.length) throw new Error("Include the month and year of the range.");
+    const endpoints = [first, last].map((part, index) => {
+      const days = part.match(/\b\d{1,2}\b/g);
+      const month = allMonths[index] ?? allMonths[0];
+      if (days?.length !== 1 || /[^\s.,0-9]/.test(part.replace(monthPattern, ""))) {
+        throw new Error("Check both ends of the date range.");
+      }
+      return iso(Number(years[index] ?? years[0]), months.indexOf(month[0].slice(0, 3)), Number(days[0]));
+    });
+    if (endpoints[1] < endpoints[0]) throw new Error("Check the order and years of the range.");
+    return { dates: [endpoints[0]], rangeEnd: endpoints[1] };
+  }
+
+  const dates = new Set<string>();
+  const groups = text.split(/(20\d{2})\b/);
+  if (groups.length < 3 || !/^[.,\s]*$/.test(groups.at(-1)!)) {
+    throw new Error("Include the full journey dates and year.");
+  }
+  for (let i = 0; i < groups.length - 1; i += 2) {
+    const group = groups[i].replace(/\band\b|&/g, ",");
+    const matches = [...group.matchAll(monthPattern)];
+    if (!matches.length) throw new Error("Include a month for each set of dates.");
+    const monthFirst = /^[,\s]*[a-z]/.test(group);
+    for (const [index, match] of matches.entries()) {
+      const start = monthFirst ? match.index + match[0].length : (matches[index - 1]?.index ?? 0);
+      const end = monthFirst ? matches[index + 1]?.index ?? group.length : match.index;
+      const days = group.slice(start, end).replace(monthPattern, "").trim().split(/[,\s]+/).filter(Boolean);
+      if (!days.length || days.some(day => !/^\d{1,2}$/.test(day))) {
+        throw new Error("Use a date list or one date range.");
+      }
+      for (const day of days) dates.add(iso(Number(groups[i + 1]), months.indexOf(match[0].slice(0, 3)), Number(day)));
+    }
+    const tail = group.slice(matches.at(-1)!.index + matches.at(-1)![0].length);
+    if (!monthFirst && /[^,\s]/.test(tail)) throw new Error("Check the last journey date.");
+  }
+  return { dates: [...dates].sort() };
+}
+
+function clock(input: string) {
+  const time = input.match(/\b(\d{1,2})[:.](\d{2})\s*(am|pm)?\b/i);
+  if (!time) throw new Error("Provide departure times as HH:MM with AM/PM or in 24-hour time.");
+  const hour = Number(time[1]);
+  const minute = Number(time[2]);
+  if (minute > 59 || (time[3] ? hour < 1 || hour > 12 : hour > 23)) throw new Error("Check the departure time.");
+  const h = time[3] ? hour % 12 + (time[3].toLowerCase() === "pm" ? 12 : 0) : hour;
+  return { minutes: h * 60 + minute, time: String(h).padStart(2, "0") + ":" + time[2] };
+}
+
+function parseSection(number: string, route: string, text: string, reason?: string): Notice {
+  const header = route.split(/\s+-\s+/);
+  if (header.length !== 2) throw new Error("Separate the origin and destination with a dash.");
+  const from = header[0].trim();
+  const service = header[1].match(/\s+(?:(?:kerala sampark kranti|weekly)\s+)?(?:sf\s+|superfast\s+)?(?:express(?: special)?|passenger|memu|special|mail)\s*$/i);
+  let to = header[1].slice(0, service?.index).trim();
+  const name = service && /sampark kranti/i.test(service[0])
+    ? service[0].trim()
+    : route.replace(/\s+-\s+/g, " – ");
+  if (!from || !to || route.length > 150 || /https?:|@/.test(route)) throw new Error("Check the train name and stations.");
+  const journey = text.match(/^(?:date of journey|journey dates?|journey commencing)\s*:?\s*(.+)$/im);
+  if (!journey) throw new Error("Add a journey date line.");
+  const dates = parseDates(journey[1]);
+  const common = { number, from, to, name, ...dates, reason };
+  if (/\b(?:restored|withdrawn|stands cancelled|will now run|partial(?:ly)? cancel\w+|short terminat\w+)\b/i.test(text)) {
+    throw new Error("Check this correction or partial service change before publishing.");
+  }
+
+  const scheduled = text.match(/^scheduled departure\s*:?\s*(.+)$/im);
+  const revised = text.match(/^revised departure\s*:?\s*(.+)$/im);
+  if (scheduled || revised) {
+    if (!scheduled || !revised) throw new Error("Include both scheduled and revised departures.");
+    const oldTime = clock(scheduled[1]);
+    const newTime = clock(revised[1]);
+    const minutes = newTime.minutes - oldTime.minutes;
+    const stated = text.match(/delayed by (\d+)\s*min/i);
+    if (minutes <= 0 || (stated && minutes !== Number(stated[1]))) {
+      throw new Error("Check the revised time, delay and departure day.");
+    }
+    return { ...common, status: "Rescheduled", change: oldTime.time + " → " + newTime.time,
+      impact: "Leaves " + minutes + " min later" };
+  }
+  const via = text.match(/diverted (?:to run )?via\s+(.+)/i)?.[1];
+  if (via) {
+    const skipped = text.match(/skipping (?:stoppages|stops) at (.+)/i)?.[1];
+    if (!skipped || !/[.]$/.test(skipped)) throw new Error("Include the entire skipped-stops sentence ending with a period.");
+    return { ...common, status: "Diverted", change: "Route change",
+      impact: "Via " + via.split(/\s+-\s+|,/)[0], via, skipped };
+  }
+  const delay = text.match(/\b(?:delayed|regulated)(?: en\s?route)? (?:by|for) (\d+) (hours?|hrs?|minutes?|mins?)\b(?: (?:and )?(\d+) (?:minutes?|mins?))?[.]?\s*$/im);
+  if (delay) {
+    const minutes = Number(delay[1]) * (/^h/i.test(delay[2]) ? 60 : 1) + Number(delay[3] || 0);
+    if (!minutes || minutes > 1440) throw new Error("Check the planned delay.");
+    return { ...common, status: "Delayed", change: "+" + minutes + " min", impact: "Planned delay en route" };
+  }
+  if (/(?:will be|is) (?:fully )?cancelled(?: in full)?[.]?\s*$/im.test(text)) {
+    return { ...common, status: "Cancelled", change: "Full route", impact: "Service cancelled" };
+  }
+  const departure = text.match(/^departure\s*:\s*(.+)$/im);
+  if (/special/i.test(name) && departure) {
+    const arrival = text.match(/^arrival\s*:\s*(.+?) at \d/im);
+    if (arrival) to = arrival[1];
+    return { ...common, to, status: "Special", change: clock(departure[1]).time, impact: "Departs from " + from };
+  }
+  throw new Error("Check the service change and include the full announcement.");
+}
+
+export function parseNotices(input: string) {
+  const notices: Notice[] = [];
+  const errors: string[] = [];
+  const text = input.normalize("NFKC")
+    .replace(/[\u200b-\u200f\ufe0f*_]/g, "")
+    .replace(/[–—−]/g, "-")
+    .split(/\r?\n/)
+    .map(line => line.replace(/^[^\p{L}\p{N}]+/u, "").replace(/[ \t]+/g, " ").trim())
+    .filter(Boolean).join("\n");
+  const sections = [...text.matchAll(/^(?:\d+[.)] *)?train *(?:no[.:]? *)?(\d{5})\b *-? *([^\n]*)$/gim)];
+  const intro = text.slice(0, sections[0]?.index);
+  const reason = intro.match(/^due to ([^,\n]{1,200})/im)?.[1];
+  if (!sections.length || sections.length > 15) {
+    return { notices, errors: ["Include 1–15 sections beginning with Train No. and a five-digit number."] };
+  }
+  for (const [i, section] of sections.entries()) {
+    const body = text.slice(section.index + section[0].length, sections[i + 1]?.index);
+    try {
+      if (/read more/i.test(body)) throw new Error("Expand Read more and paste the complete notice.");
+      notices.push(parseSection(section[1], section[2], body, reason));
+    } catch (error) {
+      errors.push(section[1] + " · " + (error instanceof Error ? error.message : "Check this section."));
+    }
+  }
+  return { notices, errors };
+}

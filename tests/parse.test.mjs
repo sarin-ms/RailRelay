@@ -1,0 +1,75 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { parseNotices } from "../src/worker/parse.ts";
+
+const shoranur = `🚨 RESCHEDULING OF TRAIN NO. 56604 – SHORANUR JN – COIMBATORE JN PASSENGER
+Due to track maintenance works in various locations under the Palakkad Division, the following train will be rescheduled.
+🔴 *Train No. 56604 – Shoranur Jn – Coimbatore Jn Passenger*
+📅 Date of Journey: 22 December 2026 (Tuesday)
+🕗 Scheduled Departure: 8:20 AM from Shoranur Jn
+🕘 Revised Departure: 9:00 AM from Shoranur Jn
+The train will be delayed by 40 minutes on the same day.`;
+
+test("a repeated heading and delay sentence represent one rescheduling", () => {
+  const { notices, errors } = parseNotices(shoranur);
+  assert.deepEqual(errors, []);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].change, "08:20 → 09:00");
+  assert.equal(notices[0].status, "Rescheduled");
+  assert.deepEqual(notices[0].dates, ["2026-12-22"]);
+});
+
+test("cross-year lists stay with their train", () => {
+  const { notices, errors } = parseNotices(`🔹 Train No. 12218 – Chandigarh – Thiruvananthapuram North Kerala Sampark Kranti SF Express
+📅 Journey commencing on December 9, 16, 23 & 30, 2026 and January 6, 2027.
+🕐 Will be delayed enroute by 30 minutes.
+🔹 Train No. 10215 – Madgaon Jn – Ernakulam Jn Weekly SF Express
+Journey commencing on December 13, 20 & 27, 2026 and January 3, 2027.
+Will be delayed enroute by 1 hour.`);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(notices[0].dates, ["2026-12-09", "2026-12-16", "2026-12-23", "2026-12-30", "2027-01-06"]);
+  assert.equal(notices[1].dates.length, 4);
+  assert.equal(notices[0].to, "Thiruvananthapuram North");
+  assert.equal(notices[1].change, "+60 min");
+});
+
+test("separate diversion ranges and cropped notices", () => {
+  const { notices, errors } = parseNotices(`1. Train No. 18189 Tatanagar – Ernakulam Express
+Journey commencing from 20th to 29th January 2027
+Will be diverted via Rajkharsawan Jn – Jaroli – Jakhapura Jn
+Skipping stoppages at Chakradharpur, Goilkera and Bobbili Jn.
+2. Train No. 18190 Ernakulam – Tatanagar Express
+Journey commencing from 19th to 28th January 2027
+Will be diverted via Vizianagaram Jn – Brahmapur
+Skipping stoppages at Bobbili Jn and Goilkera.
+3. Train No. 13351 Dhanbad – Alappuzha Express
+Journey commencing from 20th to 29th January 2027
+Will be diverted via Rourkela Jn`);
+  assert.equal(notices.length, 2);
+  assert.equal(notices[0].rangeEnd, "2027-01-29");
+  assert.equal(notices[1].rangeEnd, "2027-01-28");
+  assert.match(errors[0], /13351/);
+});
+
+test("preserves leading zeroes, 12-hour departures and multiple dates", () => {
+  const { notices } = parseNotices(`🔴 Train No. 06081 – Thiruvananthapuram North – Santragachi Jn Express Special
+📅 Journey Dates: 18th & 25th December 2026 (Fridays)
+⏰ Departure: Thiruvananthapuram North at 2:15 PM
+⏰ Arrival: Santragachi Jn at 2:45 PM on the 3rd day (Sunday)`);
+  assert.equal(notices[0].number, "06081");
+  assert.equal(notices[0].change, "14:15");
+  assert.deepEqual(notices[0].dates, ["2026-12-18", "2026-12-25"]);
+});
+
+test("reject impossible dates and inconsistent times", () => {
+  for (const bad of ["31 February 2026", "22 December", "22 December 2026 except Sundays"]) {
+    assert.equal(parseNotices(shoranur.replace("22 December 2026", bad)).notices.length, 0);
+  }
+  assert.equal(parseNotices(shoranur.replace("9:00 AM", "9:50 AM")).notices.length, 0);
+});
+
+test("distinguishes full cancellations from partial service", () => {
+  const start = "Train No. 16346 – Kochi – Mumbai Express\nJourney date: 3 December 2026\n";
+  assert.equal(parseNotices(start + "Will be fully cancelled.").notices[0].status, "Cancelled");
+  assert.equal(parseNotices(start + "Will be partially cancelled.").notices.length, 0);
+});
