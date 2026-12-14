@@ -1,4 +1,5 @@
 import type { Feed, Notice } from "../shared/notice.ts";
+import { discord } from "./discord.ts";
 
 interface Row {
   id: string;
@@ -48,8 +49,11 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/api/discord" && request.method === "POST") {
+      return discord(request, env, ctx);
+    }
     if (url.pathname === "/api/notices" && request.method === "GET") {
       const feed = await getNotices(env.DB, url.searchParams);
       return Response.json(feed, { headers: { "Cache-Control": "no-store" } });

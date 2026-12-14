@@ -12,6 +12,8 @@
     "db:demo": "npm run db:local && cf d1 migrations apply e16de19c-d139-472a-bc8d-a317c143e725 --local --dir demo --table demo_migrations",
     "build": "npm run check && cf build",
     "test": "node --test tests/*.test.mjs",
+    "test:integration": "npm run build && node --test tests/discord.integration.mjs",
+    "discord:register": "node --env-file=.env scripts/register.mjs",
     "check": "cf workers types && tsc --noEmit && tsc -p tsconfig.worker.json"
   },
   "devDependencies": {
@@ -21,6 +23,7 @@
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "cf": "^1.1.0",
     "lucide": "^1.91.0",
+    "miniflare": "^5.20261208.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.3"
   }
