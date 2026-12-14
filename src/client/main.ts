@@ -1,16 +1,267 @@
-import type { Feed } from "../shared/notice.ts";
+import "@fontsource/archivo-black/latin-400.css";
+import "@fontsource/ibm-plex-mono/latin-600.css";
+import "./style.css";
+import {
+  TrainFront, TramFront, Search, MapPin, Info, CalendarDays, ChevronDown, ChevronRight,
+  CalendarClock, Clock3, Route, CircleX, Ticket, X, ArrowUpRight, ArrowRight, Copy,
+  createElement, type IconNode,
+} from "lucide";
+import { statuses, type Feed, type PublishedNotice, type Status } from "../shared/notice.ts";
 
-const main = document.querySelector("main")!;
-async function showFeed() {
-  const response = await fetch("/api/notices" + location.search);
-  if (!response.ok) throw new Error("Feed unavailable");
-  const feed: Feed = await response.json();
-  main.textContent = feed.items.length ? "" : "No notices published yet.";
-  for (const notice of feed.items) {
-    const item = document.createElement("p");
-    item.textContent = [notice.number, notice.name, notice.status, notice.change].join(" · ");
-    main.append(item);
+const icons: Record<string, IconNode> = {
+  train: TramFront, pin: MapPin, info: Info, front: TrainFront,
+  calendar: CalendarDays, down: ChevronDown, search: Search,
+  x: X, right: ChevronRight, external: ArrowUpRight,
+};
+const statusIcons: Record<Status, IconNode> = {
+  Rescheduled: CalendarClock, Delayed: Clock3, Diverted: Route, Cancelled: CircleX, Special: Ticket,
+};
+
+function icon(node: IconNode) {
+  const svg = createElement(node);
+  svg.setAttribute("aria-hidden", "true");
+  return svg;
+}
+
+function addIcons(parent: ParentNode) {
+  parent.querySelectorAll<HTMLElement>("[data-icon]").forEach(el => {
+    el.replaceWith(icon(icons[el.dataset.icon!]));
+  });
+}
+addIcons(document);
+
+const query = document.querySelector<HTMLInputElement>("#query")!;
+const date = document.querySelector<HTMLInputElement>("#date")!;
+const filters = document.querySelector<HTMLElement>("#filters")!;
+const reset = document.querySelector<HTMLButtonElement>("#reset")!;
+const more = document.querySelector<HTMLButtonElement>("#more")!;
+const feed = document.querySelector<HTMLElement>("#feed")!;
+const feedback = document.querySelector<HTMLElement>("#feedback")!;
+const modal = document.querySelector<HTMLDialogElement>("#modal")!;
+const body = document.querySelector<HTMLElement>("#modalBody")!;
+const card = document.querySelector<HTMLTemplateElement>("#card")!;
+const shortDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const fullDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+function dateLabel(value: string, full = false) {
+  return (full ? fullDate : shortDate).format(new Date(value + "T00:00:00Z"));
+}
+
+function journeys(notice: PublishedNotice, full = false) {
+  const first = dateLabel(notice.dates[0], full);
+  if (notice.rangeEnd) return first + " – " + dateLabel(notice.rangeEnd, full);
+  if (full) return notice.dates.map(value => dateLabel(value, true)).join(", ");
+  if (notice.dates.length === 1) return dateLabel(notice.dates[0], true);
+  return first + " + " + (notice.dates.length - 1) + " more";
+}
+
+function renderCard(item: PublishedNotice) {
+  const article = card.content.firstElementChild!.cloneNode(true) as HTMLElement;
+  article.dataset.status = item.status;
+  article.querySelector(".number")!.textContent = item.number;
+  article.querySelector(".status")!.append(icon(statusIcons[item.status]), item.status);
+  article.querySelector("h3")!.textContent = item.name;
+  article.querySelector(".route")!.append(item.from, icon(ArrowRight), item.to);
+  article.querySelector(".effect strong")!.textContent = item.change;
+  article.querySelector(".effect span")!.textContent = item.impact;
+  article.querySelector(".dates")!.append(journeys(item));
+  const details = article.querySelector("button")!;
+  details.setAttribute("aria-label", "Details for " + item.number + " · " + item.name);
+  details.addEventListener("click", () => {
+    const url = new URL(location.href);
+    url.searchParams.set("id", item.id);
+    history.pushState({ details: true }, "", url);
+    showNotice(item);
+  });
+  addIcons(article);
+  return article;
+}
+
+function showNotice(item: PublishedNotice) {
+  const title = document.createElement("h2");
+  title.id = "modal-title";
+  title.textContent = item.number + " · " + item.name;
+  body.replaceChildren(title);
+  const info = document.createElement("dl");
+  function field(label: string, value?: string) {
+    if (!value) return;
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const description = document.createElement("dd");
+    description.textContent = value;
+    info.append(term, description);
+  }
+  field("Route", item.from + " → " + item.to);
+  field(item.status, item.change + " · " + item.impact);
+  field(item.rangeEnd ? "Journey window" : "Journey start dates", journeys(item, true));
+  field("Reason", item.reason);
+  field("Via", item.via);
+  field("Skipped stops", item.skipped);
+  field(item.sample ? "Sample notice" : "Added to RailRelay", new Date(item.published).toLocaleString("en-IN", {
+    dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata",
+  }) + " IST");
+  const source = document.createElement("a");
+  source.href = item.source;
+  source.target = "_blank";
+  source.rel = "noopener";
+  source.append("Community source", icon(ArrowUpRight));
+  const copy = document.createElement("button");
+  copy.className = "action";
+  copy.append(icon(Copy), "Copy link");
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(location.origin + "/?id=" + encodeURIComponent(item.id));
+      copy.textContent = "Link copied";
+    } catch {
+      copy.textContent = "Copy the address from your browser";
+    }
+  };
+  body.append(info, source, copy);
+  modal.showModal();
+}
+
+document.querySelector("#about")!.addEventListener("click", () => {
+  const about = document.querySelector<HTMLTemplateElement>("#aboutContent")!;
+  body.replaceChildren(about.content.cloneNode(true));
+  addIcons(body);
+  modal.showModal();
+});
+modal.addEventListener("click", event => {
+  if (event.target === modal) modal.close();
+});
+modal.addEventListener("close", () => {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("id")) return;
+  if (history.state?.details) history.back();
+  else {
+    url.searchParams.delete("id");
+    history.replaceState(null, "", url);
+  }
+});
+
+let selected = "";
+let request: AbortController | undefined;
+let pendingSearch: number | undefined;
+const displayed = new Set<string>();
+
+function setFeedback(message: string, action?: string) {
+  feedback.className = message ? "message" : "sr-only";
+  feedback.textContent = message || displayed.size + " notices displayed";
+  if (action) {
+    const button = document.createElement("button");
+    button.className = "action";
+    button.textContent = action;
+    button.onclick = action === "Try again" ? () => load() : clearFilters;
+    feedback.append(button);
   }
 }
 
-showFeed().catch(() => { main.textContent = "Unable to load notices."; });
+async function load(append = false) {
+  clearTimeout(pendingSearch);
+  request?.abort();
+  request = new AbortController();
+  const { signal } = request;
+  const params = new URLSearchParams();
+  if (query.value.trim()) params.set("q", query.value.trim());
+  if (date.value) params.set("date", date.value);
+  if (selected) params.set("status", selected);
+  const active = params.size > 0;
+  reset.hidden = !active;
+  document.querySelector("#feedTitle")!.textContent = active ? "Matching updates" : "Latest updates";
+  document.querySelector("#dateLabel")!.textContent = date.value ? dateLabel(date.value, true) : "Any date";
+  for (const filter of filters.querySelectorAll("button")) {
+    filter.setAttribute("aria-pressed", String(filter.dataset.status === selected));
+  }
+  if (append) {
+    params.set("offset", String(feed.children.length));
+  } else {
+    displayed.clear();
+    feed.replaceChildren();
+    document.querySelector<HTMLElement>("#sample")!.hidden = true;
+  }
+  more.hidden = true;
+  if (!append) setFeedback("Loading notices…");
+  try {
+    const response = await fetch("/api/notices?" + params, { signal });
+    if (!response.ok) throw new Error();
+    const result: Feed = await response.json();
+    for (const item of result.items) {
+      if (displayed.has(item.id)) continue;
+      displayed.add(item.id);
+      if (item.sample) document.querySelector<HTMLElement>("#sample")!.hidden = false;
+      feed.append(renderCard(item));
+    }
+    more.hidden = !result.more;
+    if (displayed.size) setFeedback("");
+    else if (active) setFeedback("No notices found for these filters.", "Clear filters");
+    else setFeedback("No notices published yet.");
+  } catch {
+    if (!signal.aborted) setFeedback("Couldn’t load updates.", "Try again");
+  }
+}
+
+function applyFilters() {
+  const url = new URL(location.origin);
+  if (query.value.trim()) url.searchParams.set("q", query.value.trim());
+  if (date.value) url.searchParams.set("date", date.value);
+  if (selected) url.searchParams.set("status", selected);
+  history.replaceState(null, "", url);
+  load();
+}
+
+function clearFilters() {
+  query.value = "";
+  date.value = "";
+  selected = "";
+  applyFilters();
+}
+
+for (const value of ["", ...statuses]) {
+  const button = document.createElement("button");
+  button.dataset.status = value;
+  button.textContent = value || "All";
+  button.onclick = () => {
+    selected = value;
+    applyFilters();
+  };
+  filters.append(button);
+}
+query.oninput = () => {
+  clearTimeout(pendingSearch);
+  pendingSearch = window.setTimeout(applyFilters, 180);
+};
+date.onchange = applyFilters;
+date.onclick = event => {
+  if (typeof date.showPicker === "function" && navigator.userActivation.isActive) {
+    event.preventDefault();
+    date.showPicker();
+  }
+};
+reset.onclick = clearFilters;
+more.onclick = () => load(true);
+
+async function restore() {
+  const params = new URLSearchParams(location.search);
+  query.value = params.get("q") || "";
+  date.value = params.get("date") || "";
+  selected = statuses.find(status => status === params.get("status")) || "";
+  const id = params.get("id");
+  if (!id) modal.close();
+  await load();
+  if (!id || id !== new URLSearchParams(location.search).get("id")) return;
+  try {
+    const response = await fetch("/api/notices?id=" + encodeURIComponent(id));
+    if (!response.ok) throw new Error();
+    const { items }: Feed = await response.json();
+    if (id !== new URLSearchParams(location.search).get("id")) return;
+    if (items[0]) showNotice(items[0]);
+    else setFeedback("This notice is unavailable.", "Show all");
+  } catch {
+    setFeedback("Couldn’t open this notice. Reload to retry.");
+  }
+}
+window.addEventListener("popstate", () => {
+  if (modal.open && !new URLSearchParams(location.search).has("id")) modal.close();
+  else restore();
+});
+restore();

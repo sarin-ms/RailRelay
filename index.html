@@ -3,11 +3,90 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#fcfaf1">
+    <meta name="description" content="Search notices for Southern Railway journeys by train number, name or date. Find rescheduled departures, planned delays, diversions and special trains.">
     <title>RailRelay · Southern Railway updates</title>
   </head>
   <body>
-    <h1>RailRelay</h1>
-    <main aria-live="polite">Loading Southern Railway notices…</main>
+    <header class="masthead">
+      <div class="page nav">
+        <a class="brand" href="/" aria-label="RailRelay home">
+          <span class="mark"><i data-icon="train"></i></span>RailRelay
+        </a>
+        <div class="region"><i data-icon="pin"></i>Southern Railway</div>
+        <button id="about" aria-label="About RailRelay"><i data-icon="info"></i><span>About</span></button>
+      </div>
+    </header>
+    <main class="page">
+      <section class="hero" aria-labelledby="headline">
+        <div class="intro">
+          <h1 id="headline">Train updates<span>.</span></h1>
+          <p>Delays, diversions and schedule changes for Southern Railway.</p>
+        </div>
+        <div class="art" aria-hidden="true">
+          <div class="dots"></div>
+          <div class="ticket">
+            <div class="face">
+              <div class="speed"></div><i data-icon="front"></i>
+            </div>
+            <div class="stub"><div></div></div>
+          </div>
+          <span class="spark one">✦</span><span class="spark two">✦</span><span class="spark three">✦</span>
+        </div>
+        <div role="search" class="tools">
+          <label>Find a train
+            <span class="field"><i data-icon="search"></i><input type="search" id="query" placeholder="Train number, name or station" maxlength="100" autocomplete="off" enterkeyhint="search"></span>
+          </label>
+          <label>Journey start date
+            <span class="field picker">
+              <i data-icon="calendar"></i>
+              <span id="dateLabel">Any date</span><i data-icon="down"></i>
+              <input type="date" id="date" aria-label="Journey start date" aria-description="The day the train leaves its first station">
+            </span>
+          </label>
+        </div>
+      </section>
+      <section class="board" aria-labelledby="feedTitle">
+        <div class="board-head">
+          <h2 id="feedTitle">Latest updates</h2>
+          <span id="sample" hidden>Sample notices</span>
+          <button id="reset" hidden><i data-icon="x"></i>Clear filters</button>
+        </div>
+        <div id="filters" role="group" aria-label="Filter by update type"></div>
+        <div id="feedback" role="status" aria-live="polite">Loading notices…</div>
+        <div id="feed"></div>
+        <button id="more" class="action" hidden>Show earlier updates <i data-icon="down"></i></button>
+      </section>
+      <footer>
+        <span>Independent community bulletin · Times in IST</span>
+        <a href="https://enquiry.indianrail.gov.in/ntes/" target="_blank" rel="noopener">Check NTES <i data-icon="external"></i></a>
+      </footer>
+    </main>
+    <dialog id="modal" aria-labelledby="modal-title">
+      <form method="dialog"><button class="close" aria-label="Close"><i data-icon="x"></i></button></form>
+      <div id="modalBody"></div>
+    </dialog>
+    <template id="aboutContent">
+      <h2 id="modal-title">About RailRelay</h2>
+      <p>RailRelay collects community notices for trains serving the Southern Railway region. Coverage depends on the updates shared by contributors.</p>
+      <p id="dateHint">The journey start date is the day the train leaves its first station, even when you board after midnight.</p>
+      <p>A planned delay is an advance notice. Check your train’s current running status before travelling.</p>
+      <a class="action" href="https://enquiry.indianrail.gov.in/ntes/" target="_blank" rel="noopener">Check NTES <i data-icon="external"></i></a>
+    </template>
+    <template id="card">
+      <article class="notice">
+        <div class="card-top">
+          <div class="notice-head"><span class="number"></span><span class="status"></span></div>
+          <h3></h3>
+          <div class="route"></div>
+        </div>
+        <div class="effect"><strong></strong><span></span></div>
+        <div class="card-foot">
+          <span class="dates"><i data-icon="calendar"></i></span>
+          <button class="details">Details <i data-icon="right"></i></button>
+        </div>
+      </article>
+    </template>
     <script type="module" src="/src/client/main.ts"></script>
   </body>
 </html>
