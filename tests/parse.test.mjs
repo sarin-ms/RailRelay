@@ -116,3 +116,30 @@ test("emoji-numbered partial terminations retain the cancelled stretch", () => {
   assert.equal(notices[4].change, "Full route");
   assert.deepEqual(notices[4].dates, ["2026-12-13", "2026-12-19", "2026-12-27"]);
 });
+
+const ahmedabad = readFileSync(new URL("./fixtures/ahmedabad-timings.txt", import.meta.url), "utf8");
+
+test("numbered Ahmedabad headings preserve station arrival and departure changes", () => {
+  const { notices, errors } = parseNotices(ahmedabad);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(notices.map(n => n.number), ["19578", "20910", "20924"]);
+  for (const notice of notices) {
+    assert.deepEqual(notice.dates, ["2026-12-09"]);
+    assert.equal(notice.rangeEnd, "2027-04-24");
+    assert.equal(notice.status, "Rescheduled");
+    assert.equal(notice.impact, "Ahmedabad Jn");
+  }
+  assert.equal(notices[2].to, "Tirunelveli Jn");
+  assert.deepEqual(notices[0].stationTimings, [{
+    station: "Ahmedabad Jn",
+    existing: { arrival: "03:00", departure: "03:10" },
+    revised: { arrival: "02:50", departure: "03:00" },
+  }]);
+  assert.deepEqual(notices[2].stationTimings[0].revised, { arrival: "09:00", departure: "09:10" });
+});
+
+test("an incomplete timing pair blocks only the affected train", () => {
+  const { notices, errors } = parseNotices(ahmedabad.replace("02:50 AM / 03:00 AM", "02:50 AM"));
+  assert.deepEqual(notices.map(n => n.number), ["20910", "20924"]);
+  assert.match(errors[0], /^19578 .*arrival and departure/);
+});

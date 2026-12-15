@@ -1,6 +1,6 @@
 import type { PublishedNotice } from "../shared/notice.ts";
 import { journeys, noticePath, siteOrigin } from "../shared/site.ts";
-import { escapeHtml, renderTimetable } from "../shared/timetable.ts";
+import { escapeHtml, renderStationTimings, renderTimetable } from "../shared/timetable.ts";
 
 function noticeContent(item: PublishedNotice) {
   const fields = [
@@ -16,7 +16,9 @@ function noticeContent(item: PublishedNotice) {
     '<p>' + escapeHtml(item.status) + " · Train " + escapeHtml(item.number) + '</p>' +
     '<h1>' + escapeHtml(item.name) + '</h1><p>' + escapeHtml(item.from + " → " + item.to) + '</p>' +
     '<p><strong>' + escapeHtml(item.change) + '</strong> · ' + escapeHtml(item.impact) + '</p></header>' +
-    '<dl>' + fields + '</dl>' + (item.stops?.length ? renderTimetable(item.stops) : "") +
+    '<dl>' + fields + '</dl>' +
+    (item.stationTimings?.length ? renderStationTimings(item.stationTimings) : "") +
+    (item.stops?.length ? renderTimetable(item.stops) : "") +
     '<a href="' + escapeHtml(source.href) + '" rel="noopener" target="_blank">' +
     (source.hostname.endsWith(".indianrailways.gov.in") ? "Railway bulletin" : "Community source") +
     '</a></article>';
@@ -27,7 +29,7 @@ export function noticePage(template: Response, item?: PublishedNotice) {
     : "Train notice unavailable | RailRelay";
   const description = item ? item.status + " for train " + item.number + " from " + item.from + " to " + item.to +
     ". " + item.change + " · " + item.impact + ". View the affected journey dates" +
-    (item.stops?.length ? " and stop timings." : ".") : "Return to RailRelay for current train notices.";
+    (item.stops?.length || item.stationTimings?.length ? " and stop timings." : ".") : "Return to RailRelay for current train notices.";
   const canonical = item ? siteOrigin + noticePath(item.id) : siteOrigin + "/";
   const content = item ? noticeContent(item) :
     '<section class="notice-page"><h1>Train notice unavailable</h1><a href="/">All train updates</a></section>';

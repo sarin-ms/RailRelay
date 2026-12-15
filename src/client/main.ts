@@ -6,7 +6,7 @@ import {
   CalendarClock, Clock3, Route, CircleX, Ticket, X, ArrowUpRight, ArrowRight, Copy,
   createElement, type IconNode,
 } from "lucide";
-import { renderTimetable } from "../shared/timetable.ts";
+import { renderStationTimings, renderTimetable } from "../shared/timetable.ts";
 import { dateLabel, journeys, noticePath } from "../shared/site.ts";
 import { statuses, type Feed, type PublishedNotice, type Status } from "../shared/notice.ts";
 
@@ -110,6 +110,7 @@ function showNotice(item: PublishedNotice) {
   };
   field("Terminates at", item.terminatesAt);
   body.append(info);
+  if (item.stationTimings?.length) body.insertAdjacentHTML("beforeend", renderStationTimings(item.stationTimings));
   if (item.stops?.length) body.insertAdjacentHTML("beforeend", renderTimetable(item.stops));
   body.append(source, copy);
   modal.showModal();

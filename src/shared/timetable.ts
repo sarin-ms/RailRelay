@@ -1,4 +1,4 @@
-import type { StopTime, TimetableStop } from "./notice.ts";
+import type { StationTimingChange, StopTime, TimetableStop } from "./notice.ts";
 
 export function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
@@ -16,6 +16,23 @@ export function renderTimetable(stops: TimetableStop[]) {
   return '<section class="timetable" aria-labelledby="timetable-title">' +
     '<h3 id="timetable-title">Stops and timings</h3><p>Times in IST. Day 1 is the journey start date.</p>' +
     '<div class="table-wrap"><table aria-labelledby="timetable-title"><thead><tr><th scope="col">Station</th>' +
+    '<th scope="col">Arrival</th><th scope="col">Departure</th></tr></thead><tbody>' + rows +
+    '</tbody></table></div></section>';
+}
+
+export function renderStationTimings(changes: StationTimingChange[]) {
+  function changeCell(previous: string, revised: string) {
+    return "<td>" + escapeHtml(previous) + ' <span aria-label="changed to">→</span> <strong>' +
+      escapeHtml(revised) + "</strong></td>";
+  }
+  const rows = changes.map(({ station, existing, revised }) =>
+    '<tr><th scope="row">' + escapeHtml(station) + "</th>" +
+    changeCell(existing.arrival, revised.arrival) +
+    changeCell(existing.departure, revised.departure) + "</tr>",
+  ).join("");
+  return '<section class="timetable station-timings" aria-labelledby="station-timings-title">' +
+    '<h3 id="station-timings-title">Revised station timings</h3><p>Existing → revised · Times in IST</p>' +
+    '<div class="table-wrap"><table aria-labelledby="station-timings-title"><thead><tr><th scope="col">Station</th>' +
     '<th scope="col">Arrival</th><th scope="col">Departure</th></tr></thead><tbody>' + rows +
     '</tbody></table></div></section>';
 }

@@ -151,4 +151,19 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   const sitemap = await (await runtime.dispatchFetch(origin + "/sitemap.xml")).text();
   assert.match(sitemap, /\/notices\/108-0<\/loc>/);
   assert.doesNotMatch(sitemap, /\/notices\/101-0<\/loc>/);
+
+  const ahmedabad = await readFile(new URL("./fixtures/ahmedabad-timings.txt", import.meta.url), "utf8");
+  assert.match(await submit("112", modal(ahmedabad)), /3 published/);
+  assert.match(await submit("113", modal(ahmedabad)), /0 published[\s\S]*Already published/);
+  const revised = await feed("q=Ahmedabad&date=2027-04-24&status=Rescheduled");
+  assert.deepEqual(revised.map(n => n.number).sort(), ["19578", "20910", "20924"]);
+  assert.equal((await feed("q=Ahmedabad&date=2027-04-25")).length, 0);
+  const originChange = "Train No. 19578 – Jamnagar – Tirunelveli Jn Express\nJourney date: 24 April 2027\nScheduled departure: 8:00 AM\nRevised departure: 8:30 AM";
+  assert.match(await submit("114", modal(originChange)), /1 published/);
+  assert.equal((await feed("q=19578&date=2027-04-24")).length, 2);
+  const timingPage = await runtime.dispatchFetch(origin + "/notices/112-2");
+  assert.equal(timingPage.status, 200);
+  const timingHtml = await timingPage.text();
+  assert.match(timingHtml, /Revised station timings/);
+  assert.match(timingHtml, /Ahmedabad Jn<\/th><td>09:05 .*<strong>09:00<\/strong>/);
 });

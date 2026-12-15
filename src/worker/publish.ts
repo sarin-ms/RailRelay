@@ -18,7 +18,10 @@ function sourceUrl(input: string) {
 // bounds yet no common date, e.g. the Monday and Friday services of one train.
 const overlaps = `
   withdrawn IS NULL AND train = ?1
-  AND (status = ?2 OR status = 'Cancelled' OR ?2 = 'Cancelled')
+  AND (
+    status = 'Cancelled' OR ?2 = 'Cancelled'
+    OR (status = ?2 AND coalesce(json_type(payload, '$.stationTimings') = 'array', 0) = ?7)
+  )
   AND first_date <= ?4 AND last_date >= ?3
   AND (
     (json_extract(payload, '$.rangeEnd') IS NOT NULL AND ?5 IS NOT NULL)
@@ -32,10 +35,10 @@ const overlaps = `
 
 function statements(db: D1Database, item: Notice, id: string, source: string) {
   const args = [item.number, item.status, item.dates[0], item.rangeEnd ?? item.dates.at(-1)!,
-    item.rangeEnd ?? null, JSON.stringify(item.dates)];
+    item.rangeEnd ?? null, JSON.stringify(item.dates), item.stationTimings?.length ? 1 : 0];
   const insert = db.prepare(`
     INSERT INTO notices (id, payload, source, published)
-    SELECT ?7, ?8, ?9, ?10 WHERE NOT EXISTS (SELECT 1 FROM notices WHERE ${overlaps})
+    SELECT ?8, ?9, ?10, ?11 WHERE NOT EXISTS (SELECT 1 FROM notices WHERE ${overlaps})
     ON CONFLICT(id) DO NOTHING
   `).bind(...args, id, JSON.stringify(item), source, new Date().toISOString());
   const existing = db.prepare(`SELECT id, payload FROM notices WHERE ${overlaps} LIMIT 1`).bind(...args);

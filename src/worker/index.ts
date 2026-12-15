@@ -25,8 +25,10 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
     terms.push(`(instr(lower(train || ' ' || json_extract(payload, '$.name') || ' ' ||
       json_extract(payload, '$.from') || ' ' || json_extract(payload, '$.to')), lower(?)) > 0
       OR EXISTS (SELECT 1 FROM json_each(payload, '$.stops') AS stop
-                 WHERE instr(lower(json_extract(stop.value, '$.station')), lower(?)) > 0))`);
-    values.push(query, query);
+                 WHERE instr(lower(json_extract(stop.value, '$.station')), lower(?)) > 0)
+      OR EXISTS (SELECT 1 FROM json_each(payload, '$.stationTimings') AS timing
+                 WHERE instr(lower(json_extract(timing.value, '$.station')), lower(?)) > 0))`);
+    values.push(query, query, query);
   }
   if (date) {
     terms.push(`? BETWEEN first_date AND last_date AND

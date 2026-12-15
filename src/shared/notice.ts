@@ -12,6 +12,12 @@ export interface TimetableStop {
   departure?: StopTime;
 }
 
+export interface StationTimingChange {
+  station: string;
+  existing: { arrival: string; departure: string };
+  revised: { arrival: string; departure: string };
+}
+
 export interface Notice {
   number: string;
   name: string;
@@ -28,6 +34,7 @@ export interface Notice {
   skipped?: string;
   terminatesAt?: string;
   stops?: TimetableStop[];
+  stationTimings?: StationTimingChange[];
 }
 
 export interface PublishedNotice extends Notice {

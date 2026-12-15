@@ -1,4 +1,4 @@
-import type { Notice, TimetableStop } from "../shared/notice.ts";
+import type { Notice, StationTimingChange, TimetableStop } from "../shared/notice.ts";
 
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const monthPattern = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/gi;
@@ -138,11 +138,39 @@ function attachStops(text: string, notices: Notice[], errors: string[]) {
   }
 }
 
+function parseStationTimings(text: string): StationTimingChange[] {
+  const timingLines = [...text.matchAll(/^(?:existing|revised) timings\b/gim)];
+  if (!timingLines.length) return [];
+
+  const blocks = [...text.matchAll(/^([^\n]+)\nexisting timings *: *([^\n]+)\nrevised timings *: *([^\n]+)$/gim)];
+  if (blocks.length * 2 !== timingLines.length) {
+    throw new Error("Include the station followed by both existing and revised timings.");
+  }
+
+  function pair(value: string) {
+    const times = value.split("/").map(time => time.trim());
+    if (times.length !== 2 || times.some(time => !/^\d{1,2}[:.]\d{2}(?: *(?:am|pm))?$/i.test(time))) {
+      throw new Error("Provide both arrival and departure for each set of station timings.");
+    }
+    const [arrival, departure] = times.map(time => clock(time).time);
+    return { arrival, departure };
+  }
+
+  return blocks.map(([, label, existing, revised]) => {
+    const station = label.replace(/^station *: */i, "").trim();
+    if (!station || station.length > 80 ||
+        /^(?:journey|date of journey|operating days?)\b|https?:|@|\d{1,2}[:.]\d{2}/i.test(station)) {
+      throw new Error("Include the station name directly above its existing timings.");
+    }
+    return { station, existing: pair(existing), revised: pair(revised) };
+  });
+}
+
 function parseSection(number: string, route: string, text: string, reason?: string): Notice {
   const header = route.split(/\s+-\s+/);
   if (header.length !== 2) throw new Error("Separate the origin and destination with a dash.");
   const from = header[0].trim();
-  const service = header[1].match(/\s+(?:(?:kerala sampark kranti|weekly)\s+)?(?:sf\s+|superfast\s+)?(?:express(?: special)?|passenger|memu|special|mail)\s*$/i);
+  const service = header[1].match(/\s+(?:(?:kerala sampark kranti|weekly|humsafar)\s+)?(?:sf\s+|superfast\s+)?(?:express(?: special)?|passenger|memu|special|mail)\s*$/i);
   let to = header[1].slice(0, service?.index).trim();
   const name = service && /sampark kranti/i.test(service[0])
     ? service[0].trim()
@@ -161,6 +189,12 @@ function parseSection(number: string, route: string, text: string, reason?: stri
     if (!segment || !terminatesAt) throw new Error("Include the short-termination station and the cancelled stretch.");
     return { ...common, status: "Cancelled", change: "Partial cancellation",
       impact: segment[1] + " → " + segment[2] + " cancelled", terminatesAt };
+  }
+
+  const stationTimings = parseStationTimings(text);
+  if (stationTimings.length) {
+    const impact = stationTimings.length === 1 ? stationTimings[0].station : stationTimings.length + " stations";
+    return { ...common, status: "Rescheduled", change: "Station timings revised", impact, stationTimings };
   }
 
   const scheduled = text.match(/^scheduled departure\s*:?\s*(.+)$/im);
@@ -219,11 +253,11 @@ export function parseNotices(input: string) {
     .filter(Boolean).join("\n");
   const timetable = /^detailed stops and timings\b[^\n]*/im.exec(text);
   const summary = text.slice(0, timetable?.index);
-  const sections = [...summary.matchAll(/^(?:\d+[.)] *)?train *(?:no[.:]? *)?(\d{5})\b *-? *([^\n]*)$/gim)];
+  const sections = [...summary.matchAll(/^(?:(?:\d+[.)] *)?train *(?:no[.:]? *)?|\d+[.)] *)(\d{5})\b *-? *([^\n]*)$/gim)];
   const intro = summary.slice(0, sections[0]?.index);
   const reason = intro.match(/^due to ([^,\n]{1,200})/im)?.[1];
   if (!sections.length || sections.length > 15) {
-    return { notices, errors: ["Include 1–15 sections beginning with Train No. and a five-digit number."] };
+    return { notices, errors: ["Include 1–15 sections with a five-digit train number. Start each heading with Train No. or a list number."] };
   }
   for (const [i, section] of sections.entries()) {
     const body = summary.slice(section.index + section[0].length, sections[i + 1]?.index);

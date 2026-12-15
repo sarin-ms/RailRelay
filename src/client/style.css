@@ -286,3 +286,5 @@ body:has(dialog[open]) { overflow: hidden }
 .notice-page dl { margin: 0 }
 .notice-page dd + dt { margin-top: 12px }
 .notice-page .timetable { max-width: 650px }
+
+.station-timings td { white-space: normal }
