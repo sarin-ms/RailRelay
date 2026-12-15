@@ -104,7 +104,8 @@ function showNotice(item: PublishedNotice) {
   source.href = item.source;
   source.target = "_blank";
   source.rel = "noopener";
-  source.append("Community source", icon(ArrowUpRight));
+  source.append(new URL(item.source).hostname.endsWith(".indianrailways.gov.in")
+    ? "Railway bulletin" : "Community source", icon(ArrowUpRight));
   const copy = document.createElement("button");
   copy.className = "action";
   copy.append(icon(Copy), "Copy link");
@@ -142,6 +143,7 @@ modal.addEventListener("close", () => {
 let selected = "";
 let request: AbortController | undefined;
 let pendingSearch: number | undefined;
+let refresh: number | undefined;
 const displayed = new Set<string>();
 
 function setFeedback(message: string, action?: string) {
@@ -156,15 +158,40 @@ function setFeedback(message: string, action?: string) {
   }
 }
 
-async function load(append = false) {
-  clearTimeout(pendingSearch);
-  request?.abort();
-  request = new AbortController();
-  const { signal } = request;
+function currentFilters() {
   const params = new URLSearchParams();
   if (query.value.trim()) params.set("q", query.value.trim());
   if (date.value) params.set("date", date.value);
   if (selected) params.set("status", selected);
+  return params;
+}
+
+function clearFeed() {
+  displayed.clear();
+  feed.replaceChildren();
+  document.querySelector<HTMLElement>("#sample")!.hidden = true;
+}
+
+function scheduleRefresh() {
+  clearTimeout(refresh);
+  refresh = window.setTimeout(() => {
+    if (document.hidden || modal.open || feed.contains(document.activeElement) ||
+        pendingSearch !== undefined || location.search.includes("id=")) {
+      scheduleRefresh();
+    } else {
+      load("refresh");
+    }
+  }, 60000);
+}
+
+async function load(mode: "first" | "append" | "refresh" = "first") {
+  clearTimeout(refresh);
+  clearTimeout(pendingSearch);
+  pendingSearch = undefined;
+  request?.abort();
+  request = new AbortController();
+  const { signal } = request;
+  const params = currentFilters();
   const active = params.size > 0;
   reset.hidden = !active;
   document.querySelector("#feedTitle")!.textContent = active ? "Matching updates" : "Latest updates";
@@ -172,19 +199,22 @@ async function load(append = false) {
   for (const filter of filters.querySelectorAll("button")) {
     filter.setAttribute("aria-pressed", String(filter.dataset.status === selected));
   }
-  if (append) {
+  if (mode === "append") {
     params.set("offset", String(feed.children.length));
-  } else {
-    displayed.clear();
-    feed.replaceChildren();
-    document.querySelector<HTMLElement>("#sample")!.hidden = true;
+  } else if (mode === "first") {
+    clearFeed();
+    setFeedback("Loading notices…");
   }
-  more.hidden = true;
-  if (!append) setFeedback("Loading notices…");
+  if (mode !== "refresh") more.hidden = true;
   try {
     const response = await fetch("/api/notices?" + params, { signal });
     if (!response.ok) throw new Error();
     const result: Feed = await response.json();
+    if (signal.aborted) return;
+    if (mode === "refresh") {
+      if (result.items.length === displayed.size && result.items.every(item => displayed.has(item.id))) return;
+      clearFeed();
+    }
     for (const item of result.items) {
       if (displayed.has(item.id)) continue;
       displayed.add(item.id);
@@ -196,15 +226,15 @@ async function load(append = false) {
     else if (active) setFeedback("No notices found for these filters.", "Clear filters");
     else setFeedback("No notices published yet.");
   } catch {
-    if (!signal.aborted) setFeedback("Couldn’t load updates.", "Try again");
+    if (!signal.aborted && mode !== "refresh") setFeedback("Couldn’t load updates.", "Try again");
+  } finally {
+    if (!signal.aborted && mode !== "append") scheduleRefresh();
   }
 }
 
 function applyFilters() {
   const url = new URL(location.origin);
-  if (query.value.trim()) url.searchParams.set("q", query.value.trim());
-  if (date.value) url.searchParams.set("date", date.value);
-  if (selected) url.searchParams.set("status", selected);
+  url.search = currentFilters().toString();
   history.replaceState(null, "", url);
   load();
 }
@@ -238,7 +268,7 @@ date.onclick = event => {
   }
 };
 reset.onclick = clearFilters;
-more.onclick = () => load(true);
+more.onclick = () => load("append");
 
 async function restore() {
   const params = new URLSearchParams(location.search);
