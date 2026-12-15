@@ -1,4 +1,4 @@
-import type { Notice } from "../shared/notice.ts";
+import type { Notice, TimetableStop } from "../shared/notice.ts";
 
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const monthPattern = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/gi;
@@ -94,6 +94,50 @@ function clock(input: string) {
   return { minutes: h * 60 + minute, time: String(h).padStart(2, "0") + ":" + time[2] };
 }
 
+function parseStops(lines: string[]): TimetableStop[] {
+  let previous = -1;
+  let day = 1;
+  function event(raw: string) {
+    const stamp = raw.trim().match(/^(\d{1,2}[:.]\d{2}(?:[ \t]*(?:am|pm))?)(?:[ \t]*\(([^)]+)\))?$/i);
+    if (!stamp) throw new Error("Check the time format in the detailed stops.");
+    const { minutes, time } = clock(stamp[1]);
+    if (minutes < previous) day++;
+    previous = minutes;
+    return { time, day };
+  }
+
+  return lines.map((line, index) => {
+    const row = line.match(/^(.+?) - (?=\d)(.+)$/);
+    if (!row) throw new Error("Check the station and time in the detailed stops.");
+    const [arrival, departure, extra] = row[2].split(/\s*\/\s*/);
+    const station = row[1];
+    if (extra !== undefined) throw new Error("Include at most one arrival and one departure per stop.");
+    if (departure !== undefined) return { station, arrival: event(arrival), departure: event(departure) };
+    if (/\(departure\)$/i.test(arrival) || index === 0) return { station, departure: event(arrival) };
+    if (/\(arrival\)$/i.test(arrival) || index === lines.length - 1) return { station, arrival: event(arrival) };
+    throw new Error("Label a single intermediate time as Arrival or Departure.");
+  });
+}
+
+function attachStops(text: string, notices: Notice[], errors: string[]) {
+  const headings = [...text.matchAll(/^(?:train\s*(?:no[.:]?\s*)?)?(\d{5}) *- *\S[^\n]*$/gim)];
+  const timetableEnd = text.search(/^(?:coach composition|advance reservation)\b/im);
+  const end = timetableEnd < 0 ? text.length : timetableEnd;
+  for (const [index, header] of headings.entries()) {
+    if (header.index >= end) break;
+    const notice = notices.find(item => item.number === header[1]);
+    if (!notice) continue;
+    const sectionEnd = Math.min(headings[index + 1]?.index ?? end, end);
+    const lines = text.slice(header.index + header[0].length, sectionEnd).trim().split("\n");
+    try {
+      if (lines.length < 2) throw new Error("Include the first and last stops as well as intermediate times.");
+      notice.stops = parseStops(lines);
+    } catch (error) {
+      errors.push(notice.number + " · " + (error instanceof Error ? error.message : "Check the detailed stops."));
+    }
+  }
+}
+
 function parseSection(number: string, route: string, text: string, reason?: string): Notice {
   const header = route.split(/\s+-\s+/);
   if (header.length !== 2) throw new Error("Separate the origin and destination with a dash.");
@@ -108,8 +152,15 @@ function parseSection(number: string, route: string, text: string, reason?: stri
   if (!journey) throw new Error("Include the journey dates or an Operating Days line.");
   const dates = /^operating/i.test(journey[1]) ? parseOperatingDays(journey[2]) : parseDates(journey[2]);
   const common = { number, from, to, name, ...dates, reason };
-  if (/\b(?:restored|withdrawn|stands cancelled|will now run|partial(?:ly)? cancel\w+|short terminat\w+)\b/i.test(text)) {
-    throw new Error("Check this correction or partial service change before publishing.");
+  if (/\b(?:restored|withdrawn|stands cancelled|will now run)\b/i.test(text)) {
+    throw new Error("Check this correction before publishing.");
+  }
+  if (/\b(?:partial(?:ly)? cancel\w+|short[- ]terminat\w+)\b/i.test(text)) {
+    const segment = text.match(/\bservice between (.+?) and (.+?) (?:will (?:remain|be)|is) (?:partially )?cancelled\b/i);
+    const terminatesAt = text.match(/\bshort[- ]terminated at ([^.\n]+)/i)?.[1]?.trim();
+    if (!segment || !terminatesAt) throw new Error("Include the short-termination station and the cancelled stretch.");
+    return { ...common, status: "Cancelled", change: "Partial cancellation",
+      impact: segment[1] + " → " + segment[2] + " cancelled", terminatesAt };
   }
 
   const scheduled = text.match(/^scheduled departure\s*:?\s*(.+)$/im);
@@ -139,7 +190,7 @@ function parseSection(number: string, route: string, text: string, reason?: stri
     if (!minutes || minutes > 1440) throw new Error("Check the planned delay.");
     return { ...common, status: "Delayed", change: "+" + minutes + " min", impact: "Planned delay en route" };
   }
-  if (/(?:will be|is) (?:fully )?cancelled(?: in full)?[.]?\s*$/im.test(text)) {
+  if (/(?:will (?:be|remain)|is) (?:fully )?cancelled(?: in full)?(?: on (?:the )?(?:above[- ]mentioned|specified) dates)?[.]?\s*$/im.test(text)) {
     return { ...common, status: "Cancelled", change: "Full route", impact: "Service cancelled" };
   }
   const departure = text.match(/^(?:departure[ \t]*:[ \t]*|departs[ \t]+)(.+)$/im);
@@ -160,19 +211,22 @@ export function parseNotices(input: string) {
   const notices: Notice[] = [];
   const errors: string[] = [];
   const text = input.normalize("NFKC")
+    .replace(/(\d)\ufe0f?\u20e3/g, "$1. ")
     .replace(/[\u200b-\u200f\ufe0f*_]/g, "")
     .replace(/[–—−]/g, "-")
     .split(/\r?\n/)
     .map(line => line.replace(/^[^\p{L}\p{N}]+/u, "").replace(/[ \t]+/g, " ").trim())
     .filter(Boolean).join("\n");
-  const sections = [...text.matchAll(/^(?:\d+[.)] *)?train *(?:no[.:]? *)?(\d{5})\b *-? *([^\n]*)$/gim)];
-  const intro = text.slice(0, sections[0]?.index);
+  const timetable = /^detailed stops and timings\b[^\n]*/im.exec(text);
+  const summary = text.slice(0, timetable?.index);
+  const sections = [...summary.matchAll(/^(?:\d+[.)] *)?train *(?:no[.:]? *)?(\d{5})\b *-? *([^\n]*)$/gim)];
+  const intro = summary.slice(0, sections[0]?.index);
   const reason = intro.match(/^due to ([^,\n]{1,200})/im)?.[1];
   if (!sections.length || sections.length > 15) {
     return { notices, errors: ["Include 1–15 sections beginning with Train No. and a five-digit number."] };
   }
   for (const [i, section] of sections.entries()) {
-    const body = text.slice(section.index + section[0].length, sections[i + 1]?.index);
+    const body = summary.slice(section.index + section[0].length, sections[i + 1]?.index);
     try {
       if (/read more/i.test(body)) throw new Error("Expand Read more and paste the complete notice.");
       notices.push(parseSection(section[1], section[2], body, reason));
@@ -180,5 +234,6 @@ export function parseNotices(input: string) {
       errors.push(section[1] + " · " + (error instanceof Error ? error.message : "Check this section."));
     }
   }
+  if (timetable) attachStops(text.slice(timetable.index + timetable[0].length), notices, errors);
   return { notices, errors };
 }

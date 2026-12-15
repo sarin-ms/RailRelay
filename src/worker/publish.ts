@@ -41,6 +41,14 @@ function statements(db: D1Database, item: Notice, id: string, source: string) {
   return [insert, existing];
 }
 
+function sameNotice(previous: Notice, incoming: Notice) {
+  if (previous.arrival && incoming.arrival && previous.arrival !== incoming.arrival) return false;
+  if (previous.stops && incoming.stops &&
+      JSON.stringify(previous.stops) !== JSON.stringify(incoming.stops)) return false;
+  const detailsWithoutTimetable = (item: Notice) => JSON.stringify({ ...item, arrival: undefined, stops: undefined });
+  return detailsWithoutTimetable(previous) === detailsWithoutTimetable(incoming);
+}
+
 export async function publish(db: D1Database, interaction: string, text: string, link: string, origin: string) {
   const source = sourceUrl(link);
   if (!source) return "Use a link to the WhatsApp channel post or an Indian Railways bulletin, or leave it blank.";
@@ -50,11 +58,12 @@ export async function publish(db: D1Database, interaction: string, text: string,
   const results = await db.batch<{ id: string; payload: string }>(queries);
   const replies: string[] = [];
   let published = 0;
-  notices.forEach((item, index) => {
+  let updated = 0;
+  for (const [index, item] of notices.entries()) {
     const found = results[index * 2 + 1].results[0];
     if (!found) {
       replies.push(item.number + " · This submission was withdrawn.");
-      return;
+      continue;
     }
     let status = "Check conflicting notice";
     if (results[index * 2].meta.changes) {
@@ -62,12 +71,27 @@ export async function publish(db: D1Database, interaction: string, text: string,
       status = "Published";
     } else {
       const previous = JSON.parse(found.payload) as Notice;
-      const comparable = previous.arrival ? item : { ...item, arrival: undefined };
-      if (found.payload === JSON.stringify(comparable)) status = "Already published";
+      if (sameNotice(previous, item)) {
+        status = "Already published";
+        if ((!previous.stops && item.stops) || (!previous.arrival && item.arrival)) {
+          const payload = JSON.stringify({ ...previous, stops: previous.stops ?? item.stops,
+            arrival: previous.arrival ?? item.arrival });
+          const write = await db.prepare(
+            "UPDATE notices SET payload = ? WHERE id = ? AND payload = ? AND withdrawn IS NULL",
+          ).bind(payload, found.id, found.payload).run();
+          if (write.meta.changes) {
+            updated++;
+            status = "Details added";
+          } else {
+            status = "Notice changed, please submit again";
+          }
+        }
+      }
     }
     replies.push(item.number + " · " + status + " · <" + origin + "/?id=" + found.id + ">");
-  });
-  return [published + " published", ...replies, ...errors].join("\n");
+  }
+  const summary = published + " published" + (updated ? ", " + updated + " updated" : "");
+  return [summary, ...replies, ...errors].join("\n");
 }
 
 export async function withdraw(db: D1Database, id: string) {

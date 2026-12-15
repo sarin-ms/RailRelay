@@ -21,9 +21,11 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
     values.push(id);
   }
   if (query) {
-    terms.push(`instr(lower(train || ' ' || json_extract(payload, '$.name') || ' ' ||
-      json_extract(payload, '$.from') || ' ' || json_extract(payload, '$.to')), lower(?)) > 0`);
-    values.push(query);
+    terms.push(`(instr(lower(train || ' ' || json_extract(payload, '$.name') || ' ' ||
+      json_extract(payload, '$.from') || ' ' || json_extract(payload, '$.to')), lower(?)) > 0
+      OR EXISTS (SELECT 1 FROM json_each(payload, '$.stops') AS stop
+                 WHERE instr(lower(json_extract(stop.value, '$.station')), lower(?)) > 0))`);
+    values.push(query, query);
   }
   if (date) {
     terms.push(`? BETWEEN first_date AND last_date AND

@@ -6,6 +6,7 @@ import {
   CalendarClock, Clock3, Route, CircleX, Ticket, X, ArrowUpRight, ArrowRight, Copy,
   createElement, type IconNode,
 } from "lucide";
+import { renderTimetable } from "../shared/timetable.ts";
 import { statuses, type Feed, type PublishedNotice, type Status } from "../shared/notice.ts";
 
 const icons: Record<string, IconNode> = {
@@ -118,7 +119,10 @@ function showNotice(item: PublishedNotice) {
       copy.textContent = "Copy the address from your browser";
     }
   };
-  body.append(info, source, copy);
+  field("Terminates at", item.terminatesAt);
+  body.append(info);
+  if (item.stops?.length) body.insertAdjacentHTML("beforeend", renderTimetable(item.stops));
+  body.append(source, copy);
   modal.showModal();
 }
 

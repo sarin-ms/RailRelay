@@ -89,10 +89,30 @@ test("Sabarimala special trains expand weekly dates across years", () => {
   assert.equal(notices[0].arrival, "21:30 IST · Tuesday");
   assert.equal(notices[1].change, "02:30");
   assert.equal(notices[1].arrival, "05:00 IST · Thursday");
+  assert.equal(notices[0].stops.length, 26);
+  assert.equal(notices[1].stops.length, 26);
+  assert.deepEqual(notices[0].stops.find(stop => stop.station === "Kadur Jn"), {
+    station: "Kadur Jn", arrival: { time: "00:08", day: 2 }, departure: { time: "00:10", day: 2 },
+  });
+  assert.deepEqual(notices[1].stops.find(stop => stop.station === "Arsikere Jn"), {
+    station: "Arsikere Jn", arrival: { time: "23:55", day: 1 }, departure: { time: "00:05", day: 2 },
+  });
 });
 
 test("an inconsistent weekly service count blocks only the affected train", () => {
   const { notices, errors } = parseNotices(sabarimala.replace("(4 services)", "(5 services)"));
   assert.deepEqual(notices.map(notice => notice.number), ["07332"]);
   assert.match(errors[0], /07331 .* number of services/);
+});
+
+test("emoji-numbered partial terminations retain the cancelled stretch", () => {
+  const post = readFileSync(new URL("./fixtures/palakkad-cancellations.txt", import.meta.url), "utf8");
+  const { notices, errors } = parseNotices(post);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(notices.map(notice => notice.number), ["56603", "16843", "66605", "56608", "66623"]);
+  assert.deepEqual(notices.map(notice => notice.status), Array(5).fill("Cancelled"));
+  assert.equal(notices[0].impact, "Palakkad Jn → Shoranur Jn cancelled");
+  assert.equal(notices[3].terminatesAt, "Parli");
+  assert.equal(notices[4].change, "Full route");
+  assert.deepEqual(notices[4].dates, ["2026-12-13", "2026-12-19", "2026-12-27"]);
 });

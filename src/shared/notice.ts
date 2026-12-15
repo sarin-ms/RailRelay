@@ -1,6 +1,17 @@
 export const statuses = ["Rescheduled", "Delayed", "Diverted", "Cancelled", "Special"] as const;
 export type Status = typeof statuses[number];
 
+export interface StopTime {
+  time: string;
+  day: number;
+}
+
+export interface TimetableStop {
+  station: string;
+  arrival?: StopTime;
+  departure?: StopTime;
+}
+
 export interface Notice {
   number: string;
   name: string;
@@ -15,6 +26,8 @@ export interface Notice {
   reason?: string;
   via?: string;
   skipped?: string;
+  terminatesAt?: string;
+  stops?: TimetableStop[];
 }
 
 export interface PublishedNotice extends Notice {
