@@ -1,5 +1,6 @@
 import { parseNotices } from "./parse.ts";
 import type { Notice } from "../shared/notice.ts";
+import { noticePath } from "../shared/site.ts";
 
 const channel = "https://whatsapp.com/channel/0029VanyWdCF6smzRcEbbG2Z";
 
@@ -88,7 +89,7 @@ export async function publish(db: D1Database, interaction: string, text: string,
         }
       }
     }
-    replies.push(item.number + " · " + status + " · <" + origin + "/?id=" + found.id + ">");
+    replies.push(item.number + " · " + status + " · <" + origin + noticePath(found.id) + ">");
   }
   const summary = published + " published" + (updated ? ", " + updated + " updated" : "");
   return [summary, ...replies, ...errors].join("\n");

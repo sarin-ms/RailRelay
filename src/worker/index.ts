@@ -1,5 +1,6 @@
 import type { Feed, Notice } from "../shared/notice.ts";
 import { discord } from "./discord.ts";
+import { noticePage, sitemap } from "./search-pages.ts";
 
 interface Row {
   id: string;
@@ -58,7 +59,16 @@ export default {
     }
     if (url.pathname === "/api/notices" && request.method === "GET") {
       const feed = await getNotices(env.DB, url.searchParams);
-      return Response.json(feed, { headers: { "Cache-Control": "no-store" } });
+      return Response.json(feed, { headers: { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
+    }
+    if (request.method === "GET" || request.method === "HEAD") {
+      if (url.pathname === "/sitemap.xml") return sitemap(env.DB);
+      const match = /^\/notices\/([a-z0-9-]{1,80})\/?$/i.exec(url.pathname);
+      if (match) {
+        const { items } = await getNotices(env.DB, new URLSearchParams({ id: match[1] }));
+        const template = await env.ASSETS.fetch(new URL("/", url).href);
+        return noticePage(template, items[0]);
+      }
     }
     return new Response("Page not found", { status: 404 });
   },

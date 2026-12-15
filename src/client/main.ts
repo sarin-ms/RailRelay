@@ -2,15 +2,16 @@ import "@fontsource/archivo-black/latin-400.css";
 import "@fontsource/ibm-plex-mono/latin-600.css";
 import "./style.css";
 import {
-  TrainFront, TramFront, Search, MapPin, Info, CalendarDays, ChevronDown, ChevronRight,
+  TrainFront, Search, MapPin, Info, CalendarDays, ChevronDown, ChevronRight,
   CalendarClock, Clock3, Route, CircleX, Ticket, X, ArrowUpRight, ArrowRight, Copy,
   createElement, type IconNode,
 } from "lucide";
 import { renderTimetable } from "../shared/timetable.ts";
+import { dateLabel, journeys, noticePath } from "../shared/site.ts";
 import { statuses, type Feed, type PublishedNotice, type Status } from "../shared/notice.ts";
 
 const icons: Record<string, IconNode> = {
-  train: TramFront, pin: MapPin, info: Info, front: TrainFront,
+  pin: MapPin, info: Info, front: TrainFront,
   calendar: CalendarDays, down: ChevronDown, search: Search,
   x: X, right: ChevronRight, external: ArrowUpRight,
 };
@@ -41,21 +42,6 @@ const feedback = document.querySelector<HTMLElement>("#feedback")!;
 const modal = document.querySelector<HTMLDialogElement>("#modal")!;
 const body = document.querySelector<HTMLElement>("#modalBody")!;
 const card = document.querySelector<HTMLTemplateElement>("#card")!;
-const shortDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-const fullDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-
-function dateLabel(value: string, full = false) {
-  return (full ? fullDate : shortDate).format(new Date(value + "T00:00:00Z"));
-}
-
-function journeys(notice: PublishedNotice, full = false) {
-  const first = dateLabel(notice.dates[0], full);
-  if (notice.rangeEnd) return first + " – " + dateLabel(notice.rangeEnd, full);
-  if (full) return notice.dates.map(value => dateLabel(value, true)).join(", ");
-  if (notice.dates.length === 1) return dateLabel(notice.dates[0], true);
-  return first + " + " + (notice.dates.length - 1) + " more";
-}
-
 function renderCard(item: PublishedNotice) {
   const article = card.content.firstElementChild!.cloneNode(true) as HTMLElement;
   article.dataset.status = item.status;
@@ -66,9 +52,12 @@ function renderCard(item: PublishedNotice) {
   article.querySelector(".effect strong")!.textContent = item.change;
   article.querySelector(".effect span")!.textContent = item.impact;
   article.querySelector(".dates")!.append(journeys(item));
-  const details = article.querySelector("button")!;
+  const details = article.querySelector<HTMLAnchorElement>(".details")!;
+  details.href = noticePath(item.id);
   details.setAttribute("aria-label", "Details for " + item.number + " · " + item.name);
-  details.addEventListener("click", () => {
+  details.addEventListener("click", event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
     const url = new URL(location.href);
     url.searchParams.set("id", item.id);
     history.pushState({ details: true }, "", url);
@@ -113,7 +102,7 @@ function showNotice(item: PublishedNotice) {
   copy.append(icon(Copy), "Copy link");
   copy.onclick = async () => {
     try {
-      await navigator.clipboard.writeText(location.origin + "/?id=" + encodeURIComponent(item.id));
+      await navigator.clipboard.writeText(new URL(noticePath(item.id), location.origin).href);
       copy.textContent = "Link copied";
     } catch {
       copy.textContent = "Copy the address from your browser";
@@ -251,29 +240,31 @@ function clearFilters() {
   applyFilters();
 }
 
-for (const value of ["", ...statuses]) {
-  const button = document.createElement("button");
-  button.dataset.status = value;
-  button.textContent = value || "All";
-  button.onclick = () => {
-    selected = value;
-    applyFilters();
-  };
-  filters.append(button);
-}
-query.oninput = () => {
-  clearTimeout(pendingSearch);
-  pendingSearch = window.setTimeout(applyFilters, 180);
-};
-date.onchange = applyFilters;
-date.onclick = event => {
-  if (typeof date.showPicker === "function" && navigator.userActivation.isActive) {
-    event.preventDefault();
-    date.showPicker();
+if (feed) {
+  for (const value of ["", ...statuses]) {
+    const button = document.createElement("button");
+    button.dataset.status = value;
+    button.textContent = value || "All";
+    button.onclick = () => {
+      selected = value;
+      applyFilters();
+    };
+    filters.append(button);
   }
-};
-reset.onclick = clearFilters;
-more.onclick = () => load("append");
+  query.oninput = () => {
+    clearTimeout(pendingSearch);
+    pendingSearch = window.setTimeout(applyFilters, 180);
+  };
+  date.onchange = applyFilters;
+  date.onclick = event => {
+    if (typeof date.showPicker === "function" && navigator.userActivation.isActive) {
+      event.preventDefault();
+      date.showPicker();
+    }
+  };
+  reset.onclick = clearFilters;
+  more.onclick = () => load("append");
+}
 
 async function restore() {
   const params = new URLSearchParams(location.search);
@@ -295,8 +286,10 @@ async function restore() {
     setFeedback("Couldn’t open this notice. Reload to retry.");
   }
 }
-window.addEventListener("popstate", () => {
-  if (modal.open && !new URLSearchParams(location.search).has("id")) modal.close();
-  else restore();
-});
-restore();
+if (feed) {
+  window.addEventListener("popstate", () => {
+    if (modal.open && !new URLSearchParams(location.search).has("id")) modal.close();
+    else restore();
+  });
+  restore();
+}

@@ -48,12 +48,13 @@ svg { width: 20px; height: 20px; flex: none; stroke-width: 2.25 }
 }
 .mark {
   width: 34px;
+  height: auto;
   aspect-ratio: 1;
   background: var(--purple);
   border: var(--line);
   box-shadow: 2px 2px var(--ink);
 }
-.mark svg { width: 70%; height: 70%; stroke-width: 2.5 }
+.details { text-decoration: none }
 .region { font-size: clamp(11px, 3.3vw, 14px); font-weight: 700; gap: 4px }
 .region svg { width: 16px }
 #about { width: 36px; height: 44px; font-size: 14px }
@@ -272,7 +273,16 @@ body:has(dialog[open]) { overflow: hidden }
 .timetable td { font-family: var(--mono); white-space: nowrap }
 .timetable td small { display: block; font-size: 11px; color: #4e4c45 }
 #modal:has(.timetable) { width: min(calc(100% - 28px), 650px); max-height: calc(100dvh - 34px) }
+#modal:has(.timetable) > form { position: sticky; top: 0; height: 0; z-index: 1 }
 @media (max-width: 480px) {
   #modal:has(.timetable) #modalBody { padding: 18px 14px }
   .timetable th, .timetable td { padding-inline: 5px }
 }
+
+.notice-page { max-width: 850px; margin: 28px auto 0; display: grid; justify-items: start; gap: 24px }
+.notice-page-header { width: 100%; background: var(--lime); border: var(--line); box-shadow: 4px 4px var(--ink); padding: clamp(16px, 4vw, 30px) }
+.notice-page-header h1 { font-size: clamp(26px, 6vw, 52px); line-height: 1.05; margin: 10px 0 0 }
+.notice-page-header p { margin-top: 10px }
+.notice-page dl { margin: 0 }
+.notice-page dd + dt { margin-top: 12px }
+.notice-page .timetable { max-width: 650px }

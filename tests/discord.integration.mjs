@@ -25,6 +25,12 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
     scriptPath: ".cloudflare/output/v1/workers/default/bundle/index.js",
     compatibilityDate: "2026-12-14",
     d1Databases: ["DB"],
+    assets: {
+      directory: ".cloudflare/output/v1/workers/default/assets",
+      binding: "ASSETS",
+      routerConfig: { has_user_worker: true },
+      run_worker_first: ["/api/*", "/notices/*", "/sitemap.xml"],
+    },
     bindings: {
       DISCORD_PUBLIC_KEY: publicKey,
       DISCORD_GUILD_ID: "400",
@@ -135,4 +141,14 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   assert.equal(outbound[0].arrival, "21:30 IST · Tuesday");
   assert.equal((await feed("date=2027-01-05&status=Special")).length, 0);
   assert.deepEqual((await feed("date=2027-01-06&status=Special")).map(notice => notice.number), ["07332"]);
+  const page = await runtime.dispatchFetch(origin + "/notices/108-1");
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /<title>07332 .* RailRelay<\/title>/);
+  assert.match(html, /https:\/\/rail-relay-tau\.vercel\.app\/notices\/108-1/);
+  assert.match(html, /Arsikere Jn<\/th><td>23:55<\/td><td>00:05<small>Day 2/);
+  assert.equal((await runtime.dispatchFetch(origin + "/notices/101-0")).status, 404);
+  const sitemap = await (await runtime.dispatchFetch(origin + "/sitemap.xml")).text();
+  assert.match(sitemap, /\/notices\/108-0<\/loc>/);
+  assert.doesNotMatch(sitemap, /\/notices\/101-0<\/loc>/);
 });

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://rail-relay-tau.vercel.app/sitemap.xml
