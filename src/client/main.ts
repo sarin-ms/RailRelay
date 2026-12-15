@@ -94,6 +94,7 @@ function showNotice(item: PublishedNotice) {
   field("Route", item.from + " → " + item.to);
   field(item.status, item.change + " · " + item.impact);
   field(item.rangeEnd ? "Journey window" : "Journey start dates", journeys(item, true));
+  field("Arrival", item.arrival);
   field("Reason", item.reason);
   field("Via", item.via);
   field("Skipped stops", item.skipped);

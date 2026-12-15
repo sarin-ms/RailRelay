@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { parseNotices } from "../src/worker/parse.ts";
 
 const shoranur = `🚨 RESCHEDULING OF TRAIN NO. 56604 – SHORANUR JN – COIMBATORE JN PASSENGER
@@ -72,4 +73,26 @@ test("distinguishes full cancellations from partial service", () => {
   const start = "Train No. 16346 – Kochi – Mumbai Express\nJourney date: 3 December 2026\n";
   assert.equal(parseNotices(start + "Will be fully cancelled.").notices[0].status, "Cancelled");
   assert.equal(parseNotices(start + "Will be partially cancelled.").notices.length, 0);
+});
+
+const sabarimala = readFileSync(new URL("./fixtures/sabarimala-special.txt", import.meta.url), "utf8");
+
+test("Sabarimala special trains expand weekly dates across years", () => {
+  const { notices, errors } = parseNotices(sabarimala);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(notices.map(notice => [notice.number, notice.status]), [["07331", "Special"], ["07332", "Special"]]);
+  assert.deepEqual(notices[0].dates, ["2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"]);
+  assert.deepEqual(notices[1].dates, ["2026-12-23", "2026-12-30", "2027-01-06", "2027-01-13"]);
+  assert.equal(notices[0].rangeEnd, undefined);
+  assert.equal(notices[1].rangeEnd, undefined);
+  assert.equal(notices[0].change, "20:30");
+  assert.equal(notices[0].arrival, "21:30 IST · Tuesday");
+  assert.equal(notices[1].change, "02:30");
+  assert.equal(notices[1].arrival, "05:00 IST · Thursday");
+});
+
+test("an inconsistent weekly service count blocks only the affected train", () => {
+  const { notices, errors } = parseNotices(sabarimala.replace("(4 services)", "(5 services)"));
+  assert.deepEqual(notices.map(notice => notice.number), ["07332"]);
+  assert.match(errors[0], /07331 .* number of services/);
 });

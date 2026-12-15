@@ -118,4 +118,14 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   assert.match(await submit("101", modal(text)), /withdrawn/);
   assert.match(await submit("106", modal(text.replace("30 minutes", "60 minutes"))), /1 published/);
   assert.equal((await feed("q=12218"))[0].change, "+60 min");
+
+  const sabarimala = await readFile(new URL("./fixtures/sabarimala-special.txt", import.meta.url), "utf8");
+  assert.ok(sabarimala.length <= 4000);
+  assert.match(await submit("108", modal(sabarimala)), /2 published/);
+  assert.match(await submit("109", modal(sabarimala)), /Already published/);
+  const outbound = await feed("date=2027-01-04&status=Special");
+  assert.deepEqual(outbound.map(notice => notice.number), ["07331"]);
+  assert.equal(outbound[0].arrival, "21:30 IST · Tuesday");
+  assert.equal((await feed("date=2027-01-05&status=Special")).length, 0);
+  assert.deepEqual((await feed("date=2027-01-06&status=Special")).map(notice => notice.number), ["07332"]);
 });

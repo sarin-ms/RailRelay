@@ -59,6 +59,31 @@ function parseDates(value: string): Pick<Notice, "dates" | "rangeEnd"> {
   return { dates: [...dates].sort() };
 }
 
+const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+function parseOperatingDays(value: string): Pick<Notice, "dates" | "rangeEnd"> {
+  const weekly = value.trim().match(/^every (\w+) from (.+?)(?:\s+\((\d+) services?\))?\.?$/i);
+  if (!weekly) return parseDates(value);
+
+  const weekday = weekdays.indexOf(weekly[1].toLowerCase());
+  if (weekday < 0) throw new Error("Check the weekly operating day.");
+  const { dates: [start], rangeEnd } = parseDates(weekly[2]);
+  if (!rangeEnd) throw new Error("Include both dates of the weekly schedule.");
+
+  const first = new Date(start);
+  const last = Date.parse(rangeEnd);
+  first.setUTCDate(first.getUTCDate() + (weekday - first.getUTCDay() + 7) % 7);
+  const dates: string[] = [];
+  while (first.getTime() <= last) {
+    dates.push(first.toISOString().slice(0, 10));
+    first.setUTCDate(first.getUTCDate() + 7);
+  }
+  if (!dates.length || (weekly[3] && dates.length !== Number(weekly[3]))) {
+    throw new Error("Check the operating day, date range, and number of services.");
+  }
+  return { dates };
+}
+
 function clock(input: string) {
   const time = input.match(/\b(\d{1,2})[:.](\d{2})\s*(am|pm)?\b/i);
   if (!time) throw new Error("Provide departure times as HH:MM with AM/PM or in 24-hour time.");
@@ -79,9 +104,9 @@ function parseSection(number: string, route: string, text: string, reason?: stri
     ? service[0].trim()
     : route.replace(/\s+-\s+/g, " – ");
   if (!from || !to || route.length > 150 || /https?:|@/.test(route)) throw new Error("Check the train name and stations.");
-  const journey = text.match(/^(?:date of journey|journey dates?|journey commencing)\s*:?\s*(.+)$/im);
-  if (!journey) throw new Error("Add a journey date line.");
-  const dates = parseDates(journey[1]);
+  const journey = text.match(/^(date of journey|journey dates?|journey commencing|operating days?)\b[ \t]*:?[ \t]*(.+)$/im);
+  if (!journey) throw new Error("Include the journey dates or an Operating Days line.");
+  const dates = /^operating/i.test(journey[1]) ? parseOperatingDays(journey[2]) : parseDates(journey[2]);
   const common = { number, from, to, name, ...dates, reason };
   if (/\b(?:restored|withdrawn|stands cancelled|will now run|partial(?:ly)? cancel\w+|short terminat\w+)\b/i.test(text)) {
     throw new Error("Check this correction or partial service change before publishing.");
@@ -117,11 +142,16 @@ function parseSection(number: string, route: string, text: string, reason?: stri
   if (/(?:will be|is) (?:fully )?cancelled(?: in full)?[.]?\s*$/im.test(text)) {
     return { ...common, status: "Cancelled", change: "Full route", impact: "Service cancelled" };
   }
-  const departure = text.match(/^departure\s*:\s*(.+)$/im);
+  const departure = text.match(/^(?:departure[ \t]*:[ \t]*|departs[ \t]+)(.+)$/im);
   if (/special/i.test(name) && departure) {
-    const arrival = text.match(/^arrival\s*:\s*(.+?) at \d/im);
+    const arrival = text.match(/^(?:arrival[ \t]*:[ \t]*|arrives[ \t]+)(.+?) at (\d.*)$/im);
     if (arrival) to = arrival[1];
-    return { ...common, to, status: "Special", change: clock(departure[1]).time, impact: "Departs from " + from };
+    const arrivalTime = arrival?.[2].match(/^(\d{1,2}[:.]\d{2}(?:\s*(?:am|pm))?)(?:\s+on\s+(.+?))?\.?$/i);
+    const arrivalLabel = arrivalTime
+      ? clock(arrivalTime[1]).time + " IST" + (arrivalTime[2] ? " · " + arrivalTime[2] : "")
+      : undefined;
+    return { ...common, to, status: "Special", change: clock(departure[1]).time,
+      impact: "Departs from " + from, arrival: arrivalLabel };
   }
   throw new Error("Check the service change and include the full announcement.");
 }

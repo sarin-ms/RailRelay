@@ -60,8 +60,10 @@ export async function publish(db: D1Database, interaction: string, text: string,
     if (results[index * 2].meta.changes) {
       published++;
       status = "Published";
-    } else if (found.payload === JSON.stringify(item)) {
-      status = "Already published";
+    } else {
+      const previous = JSON.parse(found.payload) as Notice;
+      const comparable = previous.arrival ? item : { ...item, arrival: undefined };
+      if (found.payload === JSON.stringify(comparable)) status = "Already published";
     }
     replies.push(item.number + " · " + status + " · <" + origin + "/?id=" + found.id + ">");
   });

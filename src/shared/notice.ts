@@ -11,6 +11,7 @@ export interface Notice {
   rangeEnd?: string;
   change: string;
   impact: string;
+  arrival?: string;
   reason?: string;
   via?: string;
   skipped?: string;
