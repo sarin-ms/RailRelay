@@ -29,8 +29,14 @@ async function verified(request: Request, raw: string, publicKey: string) {
   return crypto.subtle.verify("Ed25519", key, bytes(signature), new TextEncoder().encode(timestamp + raw));
 }
 
+function message(content: string) {
+  const text = content.length <= 2000 ? content : content.slice(0, 1920) +
+    "\nReply shortened. Check the feed for all entries.";
+  return { content: text, allowed_mentions: { parse: [] } };
+}
+
 function reply(content: string) {
-  return Response.json({ type: 4, data: { flags: 64, content, allowed_mentions: { parse: [] } } });
+  return Response.json({ type: 4, data: { ...message(content), flags: 64 } });
 }
 
 function noticeForm() {
@@ -68,35 +74,40 @@ async function processAction(input: Interaction, db: D1Database, origin: string)
   }
   const url = new URL(file.url);
   if (url.origin !== "https://cdn.discordapp.com") return "Attach the text file directly in Discord.";
-  const response = await fetch(url, { redirect: "manual" });
+  const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10000) });
   if (!response.ok) return "Couldn’t read that attachment. Please reattach it.";
   const text = await response.text();
   if (text.length > 32768) return "Split this notice into smaller files.";
   return publish(db, input.id, text, option("source"), origin);
 }
 
-async function finish(input: Interaction, db: D1Database, origin: string) {
-  let content: string;
-  try {
-    content = await processAction(input, db, origin);
-  } catch (error) {
-    console.error(JSON.stringify({ message: "Notice import failed", interaction: input.id,
-      type: error instanceof Error ? error.name : "Unknown" }));
-    content = "Import failed. Check the feed and resubmit the notice.";
-  }
-  if (content.length > 2000) content = content.slice(0, 1920) + "\nReply shortened. Check the feed for all entries.";
+async function finish(input: Interaction, result: Promise<string>) {
+  const content = await result;
   const endpoint = "https://discord.com/api/v10/webhooks/" + input.application_id + "/" +
     encodeURIComponent(input.token) + "/messages/@original";
-  try {
-    const response = await fetch(endpoint, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
-    });
-    if (!response.ok) throw new Error();
-  } catch {
-    console.error(JSON.stringify({ message: "Discord reply failed", interaction: input.id }));
+  let status: number | undefined;
+
+  // Give Discord time to create the original response after the defer.
+  for (const delay of [250, 500, 1000]) {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    try {
+      const response = await fetch(endpoint, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "DiscordBot (https://github.com/sarin-ms/RailRelay, 0.1.0)",
+        },
+        body: JSON.stringify(message(content)),
+        signal: AbortSignal.timeout(3500),
+      });
+      if (response.ok) return;
+      status = response.status;
+      if (status !== 404 && status < 500) break;
+    } catch {
+      status = undefined;
+    }
   }
+  console.error(JSON.stringify({ message: "Discord reply failed", interaction: input.id, status }));
 }
 
 export async function discord(request: Request, env: Env, ctx: ExecutionContext) {
@@ -120,6 +131,22 @@ export async function discord(request: Request, env: Env, ctx: ExecutionContext)
              !(input.type === 5 && input.data.custom_id === "railrelay-notice")) {
     return reply("Use /notice to publish a railway update.");
   }
-  ctx.waitUntil(finish(input, env.DB, new URL(request.url).origin));
+  const result = processAction(input, env.DB, new URL(request.url).origin).catch(error => {
+    console.error(JSON.stringify({ message: "Notice import failed", interaction: input.id,
+      type: error instanceof Error ? error.name : "Unknown" }));
+    return "Import failed. Check the feed and resubmit the notice.";
+  });
+
+  // Use the initial response when the import fits within Discord's 3-second deadline.
+  // A slow import keeps running after the deferred response.
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  const deadline = new Promise<undefined>(resolve => {
+    timeout = setTimeout(() => resolve(undefined), 1800);
+  });
+  const content = await Promise.race([result, deadline]);
+  clearTimeout(timeout);
+  if (content !== undefined) return reply(content);
+
+  ctx.waitUntil(finish(input, result));
   return Response.json({ type: 5, data: { flags: 64 } });
 }

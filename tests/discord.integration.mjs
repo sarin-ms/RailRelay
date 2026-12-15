@@ -16,6 +16,9 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   const keys = generateKeyPairSync("ed25519");
   const publicKey = keys.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
   const replies = new Map();
+  let releaseDownload;
+  const slowDownload = new Promise(resolve => { releaseDownload = resolve; });
+  let followupAttempts = 0;
   const runtime = new Miniflare(convertV4MiniflareOptions({
     cf: false,
     modules: true,
@@ -28,9 +31,17 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
       DISCORD_CONTRIBUTORS: "500, 501",
     },
     outboundService: async request => {
-      if (new URL(request.url).origin === "https://cdn.discordapp.com") return new Response(sample);
+      const url = new URL(request.url);
+      if (url.origin === "https://cdn.discordapp.com") {
+        await slowDownload;
+        return new Response(sample);
+      }
       const data = await request.json();
-      const token = new URL(request.url).pathname.split("/").at(-3);
+      const token = url.pathname.split("/").at(-3);
+      assert.equal(request.method, "PATCH");
+      assert.equal(token, "104");
+      followupAttempts++;
+      if (followupAttempts === 1) return Response.json({ code: 10008 }, { status: 404 });
       replies.get(token)?.(data.content);
       return new Response("{}");
     },
@@ -58,13 +69,11 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
     });
   }
   async function submit(id, data, type = 5) {
-    const reply = new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error("Missing Discord acknowledgement")), 5000);
-      replies.set(id, content => { clearTimeout(timeout); resolve(content); });
-    });
     const response = await send({ ...event, type, data, id, token: id });
-    assert.equal((await response.json()).type, 5);
-    return reply;
+    const reply = await response.json();
+    assert.equal(reply.type, 4);
+    assert.equal(reply.data.flags, 64);
+    return reply.data.content;
   }
   function modal(value) {
     return { custom_id: "railrelay-notice", components: [
@@ -82,17 +91,27 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   const denied = await (await send({ ...event, guild_id: "other" })).json();
   assert.equal(denied.type, 4);
   assert.equal(denied.data.flags, 64);
+  assert.match(await submit("107", modal("Unexpected notice layout")), /Include 1–15 sections/);
   assert.match(await submit("101", modal(text)), /1 published/);
+  assert.equal(followupAttempts, 0);
   assert.equal((await feed("date=2027-01-06&q=12218"))[0].change, "+30 min");
   assert.equal((await feed("date=2026-12-22")).length, 0);
   assert.match(await submit("101", modal(text)), /Already published/);
   assert.match(await submit("102", modal(text)), /Already published/);
   assert.match(await submit("103", modal(text.replace("30 minutes", "60 minutes"))), /conflicting/);
   assert.equal((await feed()).length, 1);
-  assert.match(await submit("104", {
+  const deferred = await send({ ...event, id: "104", token: "104", data: {
     name: "notice", options: [{ name: "file", value: "11" }],
     resolved: { attachments: { "11": { filename: "notice.txt", size: sample.length, url: "https://cdn.discordapp.com/example.txt" } } },
-  }, 2), /1 published/);
+  } });
+  assert.deepEqual(await deferred.json(), { type: 5, data: { flags: 64 } });
+  const deferredReply = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("Missing deferred Discord reply")), 5000);
+    replies.set("104", content => { clearTimeout(timeout); resolve(content); });
+  });
+  releaseDownload();
+  assert.match(await deferredReply, /1 published/);
+  assert.equal(followupAttempts, 2);
   assert.equal((await feed("q=06081"))[0].number, "06081");
   assert.match(await submit("105", { name: "withdraw", options: [{ name: "id", value: "101-0" }] }, 2), /withdrawn/);
   assert.equal((await feed("id=101-0")).length, 0);
