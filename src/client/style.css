@@ -268,7 +268,7 @@ body:has(dialog[open]) { overflow: hidden }
 .table-wrap { width: 100%; overflow-x: auto; margin-top: 12px; border: var(--line) }
 .timetable table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px }
 .timetable th, .timetable td { padding: 9px 8px; border-bottom: 1px solid var(--ink); vertical-align: top }
-.timetable thead th { background: var(--purple); font-size: 12px }
+.timetable thead th { background: var(--purple); font-size: 12px; white-space: nowrap }
 .timetable tr:last-child > * { border-bottom: 0 }
 .timetable td { font-family: var(--mono); white-space: nowrap }
 .timetable td small { display: block; font-size: 11px; color: #4e4c45 }
@@ -307,6 +307,13 @@ body:has(dialog[open]) { overflow: hidden }
 #schedule button:hover { background: var(--lime) }
 #schedule .table-wrap { max-height: 60vh; overflow: auto }
 #schedule thead th { position: sticky; top: 0 }
+#schedule thead th:not(:first-child) { width: 1% }
+#schedule tbody th { font-size: 13px }
+@media (max-width: 360px) {
+  #schedule { padding: 12px }
+  #schedule .timetable th, #schedule .timetable td { padding-inline: 4px }
+  #schedule .timetable td { font-size: 13px }
+}
 #schedule tr:nth-child(even) { background: var(--paper) }
 #schedule p:last-child { font-size: 14px }
 
