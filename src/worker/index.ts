@@ -4,6 +4,7 @@ import { noticePage, sitemap } from "./search-pages.ts";
 
 interface Row {
   id: string;
+  journeyDate: string;
   payload: string;
   published: string;
   source: string;
@@ -43,16 +44,28 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
     values.push(status);
   }
   const offset = Math.max(0, Math.min(100000, Number.parseInt(params.get("offset") || "0", 10) || 0));
+  // Sort before pagination. A list can skip days, while a window remains active throughout.
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(new Date());
   const { results } = await db.prepare(`
-    SELECT id, payload, published, source FROM notices
-    WHERE ${terms.join(" AND ")}
-    ORDER BY published DESC, id DESC LIMIT 13 OFFSET ?
-  `).bind(...values, offset).all<Row>();
+    WITH reference(day) AS (VALUES (?)), matches AS (
+      SELECT id, payload, published, source, last_date < day AS past,
+        CASE
+          WHEN last_date < day THEN last_date
+          WHEN first_date >= day THEN first_date
+          WHEN json_extract(payload, '$.rangeEnd') IS NOT NULL THEN day
+          ELSE (SELECT min(value) FROM json_each(payload, '$.dates') WHERE value >= day)
+        END AS journeyDate
+      FROM notices, reference WHERE ${terms.join(" AND ")}
+    )
+    SELECT id, payload, published, source, journeyDate FROM matches
+    ORDER BY past, CASE WHEN NOT past THEN journeyDate END ASC, journeyDate DESC,
+             published DESC, id DESC LIMIT 13 OFFSET ?
+  `).bind(date || today, ...values, offset).all<Row>();
 
   const items = results.slice(0, 12).map(({ payload, ...meta }) => ({
     ...JSON.parse(payload) as Notice, ...meta,
   }));
-  return { items, more: results.length > 12 };
+  return { today, items, more: results.length > 12 };
 }
 
 export default {

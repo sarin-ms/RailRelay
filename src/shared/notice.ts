@@ -40,12 +40,14 @@ export interface Notice {
 
 export interface PublishedNotice extends Notice {
   id: string;
+  journeyDate: string;
   published: string;
   source: string;
   sample?: boolean;
 }
 
 export interface Feed {
+  today: string;
   items: PublishedNotice[];
   more: boolean;
 }

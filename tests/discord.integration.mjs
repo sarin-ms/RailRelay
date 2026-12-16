@@ -177,4 +177,21 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   assert.match(diversionHtml, /7 trips in this window/);
   assert.match(diversionHtml, /Varanasi, Gyanpur Road, Prayagraj Jn/);
   assert.doesNotMatch(diversionHtml, /Rambagh|Passengers travelling|Railfans of Kerala/);
+
+  // Mix publication times, windows and disjoint dates across a page boundary.
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(new Date());
+  const day = offset => new Date(Date.parse(today) + offset * 86400000).toISOString().slice(0, 10);
+  const rows = [
+    { dates: [day(-7), day(4)] }, { dates: [day(-1)] }, { dates: [day(-3)], rangeEnd: day(2) },
+    { dates: [day(-7), day(-2)] }, { dates: [today] },
+    ...Array.from({ length: 10 }, (_, i) => ({ dates: [day(14 - i)] })),
+  ];
+  await db.batch(rows.map((row, i) => db.prepare(
+    "INSERT INTO notices(id, payload, published, source) VALUES(?, ?, ?, ?)",
+  ).bind("order-" + i, JSON.stringify({ ...row, number: "9" + (1000 + i), name: "OrderCheck",
+    status: "Delayed", from: "A", to: "B" }), day(i), origin)));
+  const ordered = [...await feed("q=OrderCheck"), ...await feed("q=OrderCheck&offset=12")];
+  assert.deepEqual(ordered.map(n => n.journeyDate), [0, 0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, -1, -2].map(day));
+  assert.deepEqual(ordered.slice(0, 2).map(n => n.id), ["order-4", "order-2"]);
+  assert.equal((await feed("q=OrderCheck&date=" + day(-7))).every(n => n.journeyDate === day(-7)), true);
 });

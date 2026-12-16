@@ -42,7 +42,20 @@ const feedback = document.querySelector<HTMLElement>("#feedback")!;
 const modal = document.querySelector<HTMLDialogElement>("#modal")!;
 const body = document.querySelector<HTMLElement>("#modalBody")!;
 const card = document.querySelector<HTMLTemplateElement>("#card")!;
-function renderCard(item: PublishedNotice) {
+function cardDate(item: PublishedNotice, today: string) {
+  if (!item.journeyDate || !today) return journeys(item);
+  const past = item.journeyDate < today;
+  if (item.rangeEnd) {
+    const prefix = past ? "Past · " : item.dates[0] <= today ? "Active · " : "";
+    return prefix + journeys(item);
+  }
+  const label = dateLabel(item.journeyDate, true);
+  const prefix = past ? "Past · " : item.journeyDate === today ? "Today · " : "";
+  const others = item.dates.length - 1;
+  return prefix + label + (others ? " + " + others + (others === 1 ? " date" : " dates") : "");
+}
+
+function renderCard(item: PublishedNotice, today: string) {
   const article = card.content.firstElementChild!.cloneNode(true) as HTMLElement;
   article.dataset.status = item.status;
   article.querySelector(".number")!.textContent = item.number;
@@ -51,7 +64,7 @@ function renderCard(item: PublishedNotice) {
   article.querySelector(".route")!.append(item.from, icon(ArrowRight), item.to);
   article.querySelector(".effect strong")!.textContent = item.change;
   article.querySelector(".effect span")!.textContent = item.impact;
-  article.querySelector(".dates")!.append(journeys(item));
+  article.querySelector(".dates")!.append(cardDate(item, today));
   const details = article.querySelector<HTMLAnchorElement>(".details")!;
   details.href = noticePath(item.id);
   details.setAttribute("aria-label", "Details for " + item.number + " · " + item.name);
@@ -139,7 +152,8 @@ let selected = "";
 let request: AbortController | undefined;
 let pendingSearch: number | undefined;
 let refresh: number | undefined;
-const displayed = new Set<string>();
+const displayed = new Map<string, string>();
+let feedDay = "";
 
 function setFeedback(message: string, action?: string) {
   feedback.className = message ? "message" : "sr-only";
@@ -189,13 +203,13 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
   const params = currentFilters();
   const active = params.size > 0;
   reset.hidden = !active;
-  document.querySelector("#feedTitle")!.textContent = active ? "Matching updates" : "Latest updates";
+  document.querySelector("#feedTitle")!.textContent = active ? "Matching updates" : "Updates by journey date";
   document.querySelector("#dateLabel")!.textContent = date.value ? dateLabel(date.value, true) : "Any date";
   for (const filter of filters.querySelectorAll("button")) {
     filter.setAttribute("aria-pressed", String(filter.dataset.status === selected));
   }
   if (mode === "append") {
-    params.set("offset", String(feed.children.length));
+    params.set("offset", String(displayed.size));
   } else if (mode === "first") {
     clearFeed();
     setFeedback("Loading notices…");
@@ -207,14 +221,17 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
     const result: Feed = await response.json();
     if (signal.aborted) return;
     if (mode === "refresh") {
-      if (result.items.length === displayed.size && result.items.every(item => displayed.has(item.id))) return;
+      const ids = [...displayed.keys()];
+      if (feedDay === result.today && result.items.length === ids.length &&
+          result.items.every((item, i) => item.id === ids[i] && displayed.get(item.id) === item.journeyDate)) return;
       clearFeed();
     }
+    feedDay = result.today;
     for (const item of result.items) {
       if (displayed.has(item.id)) continue;
-      displayed.add(item.id);
+      displayed.set(item.id, item.journeyDate);
       if (item.sample) document.querySelector<HTMLElement>("#sample")!.hidden = false;
-      feed.append(renderCard(item));
+      feed.append(renderCard(item, result.today));
     }
     more.hidden = !result.more;
     if (displayed.size) setFeedback("");
