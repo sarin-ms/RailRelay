@@ -288,3 +288,24 @@ body:has(dialog[open]) { overflow: hidden }
 .notice-page .timetable { max-width: 650px }
 
 .station-timings td { white-space: normal }
+
+#schedule {
+  display: grid;
+  gap: 12px;
+  margin: 0 4px 24px 0;
+  padding: clamp(15px, 3vw, 30px);
+  background: var(--white);
+  border: var(--line);
+  box-shadow: 4px 4px var(--ink);
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+#schedule h3, #schedule h4 { margin: 0 }
+#schedule h4 { font-size: 18px }
+#schedule > strong { padding: 10px; background: #ffda84 }
+#schedule button { border: var(--line); padding: 12px; text-align: left; justify-content: start }
+#schedule button:hover { background: var(--lime) }
+#schedule .table-wrap { max-height: 60vh; overflow: auto }
+#schedule thead th { position: sticky; top: 0 }
+#schedule tr:nth-child(even) { background: var(--paper) }
+#schedule p:last-child { font-size: 14px }

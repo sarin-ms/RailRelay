@@ -51,3 +51,15 @@ export interface Feed {
   items: PublishedNotice[];
   more: boolean;
 }
+
+export interface TrainChoice {
+  number: string;
+  route: string;
+}
+
+export interface Schedule extends TrainChoice {
+  days: string[];
+  stops: TimetableStop[];
+}
+
+export type ScheduleResult = { schedule: Schedule } | { choices: TrainChoice[] } | { unavailable: true };

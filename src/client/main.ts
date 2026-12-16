@@ -1,6 +1,7 @@
 import "@fontsource/archivo-black/latin-400.css";
 import "@fontsource/ibm-plex-mono/latin-600.css";
 import "./style.css";
+import { clearSchedule, showSchedule } from "./schedule.ts";
 import {
   TrainFront, Search, MapPin, Info, CalendarDays, ChevronDown, ChevronRight,
   CalendarClock, Clock3, Route, CircleX, Ticket, X, ArrowUpRight, ArrowRight, Copy,
@@ -176,6 +177,7 @@ function currentFilters() {
 }
 
 function clearFeed() {
+  clearSchedule();
   displayed.clear();
   feed.replaceChildren();
   document.querySelector<HTMLElement>("#sample")!.hidden = true;
@@ -234,7 +236,17 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
       feed.append(renderCard(item, result.today));
     }
     more.hidden = !result.more;
-    if (displayed.size) setFeedback("");
+    const term = params.get("q") ?? "";
+    const pastOnly = !date.value && result.items.every(item => item.journeyDate < result.today);
+    const exact = /^\d{5}$/.test(term);
+    const name = /^[\p{L}][\p{L} .'-]{3,59}$/u.test(term);
+    if (mode !== "append" && !selected && ((exact && pastOnly) || (!displayed.size && (exact || name)))) {
+      setFeedback("");
+      await showSchedule(term, date.value, signal, number => {
+        query.value = number;
+        applyFilters();
+      });
+    } else if (displayed.size) setFeedback("");
     else if (active) setFeedback("No notices found for these filters.", "Clear filters");
     else setFeedback("No notices published yet.");
   } catch {

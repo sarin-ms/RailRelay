@@ -38,6 +38,19 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
     },
     outboundService: async request => {
       const url = new URL(request.url);
+      if (url.origin === "https://railgridindia.vercel.app") {
+        const train = { train_number: "12345", train_status: "ACTIVE", service_type: "REGULAR",
+          origin_name: "Origin", destination_name: "Destination", origin_code: "A", destination_code: "B",
+          operating_days: ["Monday", "Saturday"] };
+        if (url.pathname.endsWith("/search")) return Response.json({ data: [train] });
+        if (url.pathname.includes("77777")) return new Response("", { status: 503 });
+        if (url.pathname.includes("99999")) return new Response("", { status: 404 });
+        if (!url.pathname.endsWith("/route")) return Response.json({ data: train });
+        return Response.json({ data: { ...train, stop_count: 2, stops: [
+          { station_name: "Origin", station_code: "A", departure_time: "23:50", day_offset: 0 },
+          { station_name: "Destination", station_code: "B", arrival_time: "00:55", day_offset: 1 },
+        ] } });
+      }
       if (url.origin === "https://cdn.discordapp.com") {
         await slowDownload;
         return new Response(sample);
@@ -91,6 +104,15 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
     const response = await runtime.dispatchFetch(origin + "/api/notices?" + params);
     return (await response.json()).items;
   }
+  const schedule = async q => (await runtime.dispatchFetch(origin + "/api/schedule?q=" + q)).json();
+  const timetable = (await schedule("12345")).schedule;
+  assert.ok(timetable, "No timetable in test response");
+  assert.deepEqual(timetable.stops[1].arrival, { time: "00:55", day: 2 });
+  assert.deepEqual(timetable.days, ["Monday", "Saturday"]);
+  assert.equal((await schedule("Express")).choices[0].number, "12345");
+  assert.deepEqual(await schedule("99999"), { choices: [] });
+  assert.deepEqual(await schedule("77777"), { unavailable: true });
+  assert.deepEqual(await schedule("56789"), { unavailable: true });
   assert.equal((await send(event, false)).status, 401);
   assert.deepEqual(await (await send({ type: 1 })).json(), { type: 1 });
   assert.equal((await (await send(event)).json()).type, 9);

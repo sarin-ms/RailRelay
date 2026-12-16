@@ -1,4 +1,5 @@
 import type { Feed, Notice } from "../shared/notice.ts";
+import { scheduleFor } from "./schedule.ts";
 import { discord } from "./discord.ts";
 import { noticePage, sitemap } from "./search-pages.ts";
 
@@ -73,6 +74,13 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/api/discord" && request.method === "POST") {
       return discord(request, env, ctx);
+    }
+    if (url.pathname === "/api/schedule" && request.method === "GET") {
+      const result = await scheduleFor(url.searchParams.get("q")?.trim() ?? "");
+      return Response.json(result, { headers: {
+        "Cache-Control": "unavailable" in result ? "no-store" : "public, max-age=900",
+        "X-Robots-Tag": "noindex",
+      } });
     }
     if (url.pathname === "/api/notices" && request.method === "GET") {
       const feed = await getNotices(env.DB, url.searchParams);

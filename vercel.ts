@@ -11,6 +11,7 @@ export const config = {
   buildCommand: "npm run build",
   outputDirectory: ".cloudflare/output/v1/workers/default/assets",
   rewrites: worker ? [
+    { source: "/api/schedule", destination: new URL("/api/schedule", worker).href },
     { source: "/api/notices", destination: new URL("/api/notices", worker).href },
     { source: "/notices/:id", destination: new URL("/notices/:id", worker).href },
     { source: "/sitemap.xml", destination: new URL("/sitemap.xml", worker).href },
