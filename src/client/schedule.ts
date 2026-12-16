@@ -59,6 +59,12 @@ export async function showSchedule(query: string, date: string, signal: AbortSig
   } else {
     status.textContent = "unavailable" in result ? "The timetable is temporarily unavailable." :
       "We couldn’t find a regular timetable. Check the five-digit train number.";
+    if ("unavailable" in result) {
+      const retry = document.createElement("button");
+      retry.textContent = "Retry timetable";
+      retry.onclick = () => select(query);
+      panel.append(retry);
+    }
   }
   const links = document.createElement("p");
   const provider = document.createElement("a");

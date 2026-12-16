@@ -12,7 +12,8 @@ export function dateLabel(value: string, full = false) {
 export function journeys(notice: Notice, full = false) {
   const first = dateLabel(notice.dates[0], full);
   if (notice.rangeEnd) {
-    const window = first + " – " + dateLabel(notice.rangeEnd, full);
+    const crossYear = notice.dates[0].slice(0, 4) !== notice.rangeEnd.slice(0, 4);
+    const window = dateLabel(notice.dates[0], full || crossYear) + " – " + dateLabel(notice.rangeEnd, true);
     if (!notice.tripCount) return window;
     const trips = notice.tripCount + (notice.tripCount === 1 ? " trip" : " trips");
     return window + " · " + trips + (full ? " in this window. Check the train’s operating days." : "");

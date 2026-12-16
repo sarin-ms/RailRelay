@@ -31,11 +31,17 @@ interface Route {
 }
 
 async function lookup<T>(path: string): Promise<T | null> {
-  const response = await fetch(base + path, {
-    signal: AbortSignal.timeout(4500),
+  const request = () => fetch(base + path, {
+    signal: AbortSignal.timeout(6500),
     redirect: "manual",
     cf: { cacheTtlByStatus: { "200": 21600, "404": 300, "500-599": 0 } },
   });
+  // Retry only the failed read. An upstream cold start can outlast the first request.
+  let response = await request().catch(() => null);
+  if (!response || response.status >= 500) {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    response = await request();
+  }
   if (response.status === 404) return null;
   if (!response.ok) throw new Error("Schedule provider unavailable");
   return ((await response.json()) as { data: T }).data;

@@ -17,6 +17,7 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   const publicKey = keys.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
   const logs = [];
   let limited = true;
+  let timetableAttempts = 0;
   const replies = new Map();
   let releaseDownload;
   const slowDownload = new Promise(resolve => { releaseDownload = resolve; });
@@ -50,6 +51,9 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
         if (url.pathname.includes("77777")) return new Response("", { status: 503 });
         if (url.pathname.includes("99999")) return new Response("", { status: 404 });
         if (!url.pathname.endsWith("/route")) return Response.json({ data: train });
+        if (url.pathname.endsWith("/12345/route") && ++timetableAttempts === 1) {
+          return new Response("", { status: 503 });
+        }
         return Response.json({ data: { ...train, stop_count: 2, stops: [
           { station_name: "Origin", station_code: "A", departure_time: "23:50", day_offset: 0 },
           { station_name: "Destination", station_code: "B", arrival_time: "00:55", day_offset: 1 },
@@ -123,6 +127,7 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   const schedule = async q => (await runtime.dispatchFetch(origin + "/api/schedule?q=" + q)).json();
   const timetable = (await schedule("12345")).schedule;
   assert.ok(timetable, "No timetable in test response");
+  assert.equal(timetableAttempts, 2);
   assert.deepEqual(timetable.stops[1].arrival, { time: "00:55", day: 2 });
   assert.deepEqual(timetable.days, ["Monday", "Saturday"]);
   assert.equal((await schedule("Express")).choices[0].number, "12345");
