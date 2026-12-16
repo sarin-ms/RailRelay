@@ -9,3 +9,11 @@ dist/
 *.tsbuildinfo
 .DS_Store
 coverage/
+
+.vercel/
+*.pem
+*.key
+*.pfx
+*.sqlite*
+*.db
+*.secrets.json

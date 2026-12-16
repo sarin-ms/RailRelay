@@ -221,7 +221,7 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   const diversionHtml = await (await runtime.dispatchFetch(origin + "/notices/115-1")).text();
   assert.match(diversionHtml, /7 trips in this window/);
   assert.match(diversionHtml, /Varanasi, Gyanpur Road, Prayagraj Jn/);
-  assert.doesNotMatch(diversionHtml, /Rambagh|Passengers travelling|Railfans of Kerala/);
+  assert.doesNotMatch(diversionHtml, /Rambagh|Passengers travelling|Community bulletin/);
 
   for (let i = 0; i < 80 && logs.length < 10; i++) await new Promise(resolve => setTimeout(resolve, 25));
   const messages = logs.join("\n");
