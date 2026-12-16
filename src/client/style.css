@@ -41,6 +41,7 @@ svg { width: 20px; height: 20px; flex: none; stroke-width: 2.25 }
 .nav { min-height: 65px; display: flex; align-items: center; gap: 12px }
 .brand {
   gap: 9px;
+  color: #03092b;
   font: 400 clamp(20px, 5.4vw, 28px)/1 var(--display);
   text-decoration: none;
   letter-spacing: -.065em;
@@ -50,9 +51,8 @@ svg { width: 20px; height: 20px; flex: none; stroke-width: 2.25 }
   width: 34px;
   height: auto;
   aspect-ratio: 1;
-  background: var(--purple);
-  border: var(--line);
-  box-shadow: 2px 2px var(--ink);
+  background: #03092b;
+  border-radius: 22%;
 }
 .details { text-decoration: none }
 .region { font-size: clamp(11px, 3.3vw, 14px); font-weight: 700; gap: 4px }
