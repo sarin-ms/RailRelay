@@ -170,3 +170,36 @@ test("reject a broken diversion without losing the valid direction", () => {
     assert.match(errors[0], /^22669 /);
   }
 });
+
+test("alternative headings, date formats and delay labels work together", () => {
+  const headings = ["🔵 12345 – Ernakulam – Patna Express", "Train Number: 12345 Ernakulam to Patna Express",
+    "1) 12345 Ernakulam → Patna Express", "Train No.: 12345 Ernakulam – Patna Express"];
+  for (const title of headings) {
+    for (const date of ["DOJ: 16.01.2027", "JCO 16/01/2027", "Journey starting on 16th January 2027",
+      "Date:\n2027-01-16", "On 16 Jan 2027"]) {
+      const result = parseNotices([title, date, "Delay: 1 hr 15 mins"].join("\n"));
+      assert.deepEqual(result.errors, [], title + " " + date);
+      assert.equal(result.notices[0].change, "+75 min");
+      assert.deepEqual(result.notices[0].dates, ["2027-01-16"]);
+    }
+  }
+});
+
+test("numeric ranges and departure aliases preserve journey and time", () => {
+  const post = "Train No. 12345 Kochi – Patna Express\nEffective from 12/12/2026 till 05/01/2027\nOriginal departure time: 21:45\nNew dep: 22:15";
+  const result = parseNotices(post);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.notices[0].rangeEnd, "2027-01-05");
+  assert.equal(result.notices[0].impact, "Leaves 30 min later");
+});
+
+test("do not guess at ambiguous dates, corrections, negation or partial posts", () => {
+  const base = "Train No. 12345 Kochi – Patna Express\nDOJ: 16/01/2027\nWill be delayed by 25 minutes.";
+  for (const post of [base.replace("16/01/2027", "16/01/27"), base.replace("16/01/2027", "31/04/2027"),
+    base.replace("will be", "will not be").replace("Will be", "Will not be"),
+    "RESTORATION OF SERVICE\n" + base, base + "\nDOJ: 18/01/2027", base + "\nRead more"]) {
+    const result = parseNotices(post);
+    assert.equal(result.notices.length, 0, post);
+    assert.ok(result.errors.length);
+  }
+});

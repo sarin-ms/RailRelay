@@ -57,7 +57,7 @@ export async function publish(db: D1Database, interaction: string, text: string,
   const source = sourceUrl(link);
   if (!source) return "Use a link to the WhatsApp channel post or an Indian Railways bulletin, or leave it blank.";
   const { notices, errors } = parseNotices(text);
-  if (!notices.length) return errors.join("\n");
+  if (!notices.length) return ["Nothing published. Check the following and retry /notice.", ...errors].join("\n");
   const queries = notices.flatMap((item, index) => statements(db, item, interaction + "-" + index, source));
   const results = await db.batch<{ id: string; payload: string }>(queries);
   const replies: string[] = [];
@@ -95,7 +95,8 @@ export async function publish(db: D1Database, interaction: string, text: string,
     replies.push(item.number + " · " + status + " · <" + origin + noticePath(found.id) + ">");
   }
   const summary = published + " published" + (updated ? ", " + updated + " updated" : "");
-  return [summary, ...replies, ...errors].join("\n");
+  if (errors.length) errors.unshift("Needs attention · retry only the affected sections with /notice.");
+  return [summary, ...errors, ...replies].join("\n");
 }
 
 export async function withdraw(db: D1Database, id: string) {
