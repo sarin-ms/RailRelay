@@ -214,7 +214,7 @@ h3 { margin: 14px 0 6px; font-size: clamp(19px, 2vw, 24px); line-height: 1.1; le
 .action:active { transform: translate(2px, 2px); box-shadow: 1px 1px var(--ink) }
 #more { display: flex; margin: 32px auto 0 }
 .message { display: grid; justify-items: center; gap: 20px; text-align: center; padding: 42px 10px; font-weight: 700 }
-footer { margin: 38px 0; border-top: 1px solid; padding-top: 20px; flex-wrap: wrap; font-size: 13px }
+footer { flex-wrap: wrap; margin: 38px 0; border-top: 1px solid; padding-top: 20px; flex-wrap: wrap; font-size: 13px }
 footer svg, dialog a svg { width: 16px }
 dialog { padding: 0; width: min(92%, 520px); background: var(--white); color: var(--ink); border: var(--line); box-shadow: 6px 6px var(--ink) }
 dialog::backdrop { background: #18171590 }
@@ -309,3 +309,8 @@ body:has(dialog[open]) { overflow: hidden }
 #schedule thead th { position: sticky; top: 0 }
 #schedule tr:nth-child(even) { background: var(--paper) }
 #schedule p:last-child { font-size: 14px }
+
+.terms { max-width: 740px }
+.terms h2 { font-size: clamp(20px, 3.3vw, 26px); letter-spacing: -.04em }
+.terms p { margin-top: 10px; line-height: 1.65 }
+.terms a { display: inline }

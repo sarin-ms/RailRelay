@@ -29,7 +29,7 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
       directory: ".cloudflare/output/v1/workers/default/assets",
       binding: "ASSETS",
       routerConfig: { has_user_worker: true },
-      run_worker_first: ["/api/*", "/notices/*", "/sitemap.xml"],
+      run_worker_first: ["/api/*", "/notices/*", "/terms", "/terms/", "/sitemap.xml"],
     },
     bindings: {
       DISCORD_PUBLIC_KEY: publicKey,
@@ -173,6 +173,13 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   const sitemap = await (await runtime.dispatchFetch(origin + "/sitemap.xml")).text();
   assert.match(sitemap, /\/notices\/108-0<\/loc>/);
   assert.doesNotMatch(sitemap, /\/notices\/101-0<\/loc>/);
+  assert.match(sitemap, /\/terms<\/loc>/);
+  const terms = await (await runtime.dispatchFetch(origin + "/terms")).text();
+  assert.match(terms, /<h1>Terms and Conditions<\/h1>/);
+  assert.match(terms, /rel="canonical" href="https:\/\/rail-relay-tau\.vercel\.app\/terms"/);
+  assert.doesNotMatch(terms, /id="feed"/);
+  const robots = await (await runtime.dispatchFetch(origin + "/robots.txt")).text();
+  assert.match(robots, /Sitemap: https:\/\/rail-relay-tau\.vercel\.app\/sitemap\.xml/);
 
   const ahmedabad = await readFile(new URL("./fixtures/ahmedabad-timings.txt", import.meta.url), "utf8");
   assert.match(await submit("112", modal(ahmedabad)), /3 published/);

@@ -1,7 +1,7 @@
 import type { Feed, Notice } from "../shared/notice.ts";
 import { scheduleFor } from "./schedule.ts";
 import { discord } from "./discord.ts";
-import { noticePage, sitemap } from "./search-pages.ts";
+import { noticePage, sitemap, termsPage } from "./search-pages.ts";
 
 interface Row {
   id: string;
@@ -87,6 +87,9 @@ export default {
       return Response.json(feed, { headers: { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
     }
     if (request.method === "GET" || request.method === "HEAD") {
+      if (url.pathname === "/terms" || url.pathname === "/terms/") {
+        return termsPage(await env.ASSETS.fetch(new URL("/", url).href));
+      }
       if (url.pathname === "/sitemap.xml") return sitemap(env.DB);
       const match = /^\/notices\/([a-z0-9-]{1,80})\/?$/i.exec(url.pathname);
       if (match) {

@@ -5,7 +5,7 @@ export default defineConfig(({ mode }) => ({
     name: "railrelay",
     compatibilityDate: "2026-12-14",
     entrypoint: "./src/worker/index.ts",
-    assets: { runWorkerFirst: ["/api/*", "/notices/*", "/sitemap.xml"] },
+    assets: { runWorkerFirst: ["/api/*", "/notices/*", "/terms", "/terms/", "/sitemap.xml"] },
     env: {
       ASSETS: bindings.assets(),
       DISCORD_PUBLIC_KEY: bindings.secret(),
