@@ -143,3 +143,30 @@ test("an incomplete timing pair blocks only the affected train", () => {
   assert.deepEqual(notices.map(n => n.number), ["20910", "20924"]);
   assert.match(errors[0], /^19578 .*arrival and departure/);
 });
+
+const patna = readFileSync(new URL("./fixtures/patna-diversion.txt", import.meta.url), "utf8");
+
+test("diversion windows, routes and skipped stops stay with each direction", () => {
+  for (const post of [patna, patna.replaceAll("*", "\\*").replaceAll("\n", "\\\r\n"),
+    patna.replaceAll("\n* ", "\n• ").replaceAll("Route:*\n", "Route:* ")]) {
+    const { notices, errors } = parseNotices(post);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(notices.map(n => [n.number, n.status, n.dates, n.rangeEnd, n.tripCount]), [
+      ["22669", "Diverted", ["2027-01-16"], "2027-03-06", 8],
+      ["22670", "Diverted", ["2027-01-19"], "2027-03-02", 7],
+    ]);
+    assert.equal(notices[0].via, "Manikpur Jn - Prayagraj Chheoki Jn - Mirzapur - Pt. Deen Dayal Upadhyaya Jn");
+    assert.equal(notices[1].via, "Pt. Deen Dayal Upadhyaya Jn - Mirzapur - Prayagraj Chheoki Jn - Manikpur Jn");
+    assert.equal(notices[0].skipped, "Prayagraj Jn, Prayagraj Rambagh, Gyanpur Road, Varanasi");
+    assert.equal(notices[1].skipped, "Varanasi, Gyanpur Road, Prayagraj Jn");
+  }
+});
+
+test("reject a broken diversion without losing the valid direction", () => {
+  for (const post of [patna.replace("8 trips", "0 trips"), patna.replace("8 trips", "80 trips"),
+    patna.replace(/Manikpur Jn .+\n/, "\n"), patna.replace(/\* Prayagraj Jn[\s\S]*?Varanasi/, "")]) {
+    const { notices, errors } = parseNotices(post);
+    assert.deepEqual(notices.map(n => n.number), ["22670"]);
+    assert.match(errors[0], /^22669 /);
+  }
+});

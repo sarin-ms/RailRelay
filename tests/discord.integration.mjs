@@ -166,4 +166,15 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   const timingHtml = await timingPage.text();
   assert.match(timingHtml, /Revised station timings/);
   assert.match(timingHtml, /Ahmedabad Jn<\/th><td>09:05 .*<strong>09:00<\/strong>/);
+
+  const diversion = await readFile(new URL("./fixtures/patna-diversion.txt", import.meta.url), "utf8");
+  assert.match(await submit("115", modal(diversion)), /2 published/);
+  assert.match(await submit("116", modal(diversion)), /0 published[\s\S]*Already published/);
+  assert.deepEqual((await feed("q=Rambagh&status=Diverted")).map(n => n.number), ["22669"]);
+  assert.equal((await feed("q=Chheoki&date=2027-01-19")).length, 2);
+  assert.equal((await feed("q=Patna&date=2027-03-07")).length, 0);
+  const diversionHtml = await (await runtime.dispatchFetch(origin + "/notices/115-1")).text();
+  assert.match(diversionHtml, /7 trips in this window/);
+  assert.match(diversionHtml, /Varanasi, Gyanpur Road, Prayagraj Jn/);
+  assert.doesNotMatch(diversionHtml, /Rambagh|Passengers travelling|Railfans of Kerala/);
 });

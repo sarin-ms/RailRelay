@@ -26,6 +26,7 @@ export interface Notice {
   status: Status;
   dates: string[];
   rangeEnd?: string;
+  tripCount?: number;
   change: string;
   impact: string;
   arrival?: string;

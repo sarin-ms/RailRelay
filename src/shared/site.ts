@@ -11,7 +11,12 @@ export function dateLabel(value: string, full = false) {
 
 export function journeys(notice: Notice, full = false) {
   const first = dateLabel(notice.dates[0], full);
-  if (notice.rangeEnd) return first + " – " + dateLabel(notice.rangeEnd, full);
+  if (notice.rangeEnd) {
+    const window = first + " – " + dateLabel(notice.rangeEnd, full);
+    if (!notice.tripCount) return window;
+    const trips = notice.tripCount + (notice.tripCount === 1 ? " trip" : " trips");
+    return window + " · " + trips + (full ? " in this window. Check the train’s operating days." : "");
+  }
   if (full) return notice.dates.map(value => dateLabel(value, true)).join(", ");
   if (notice.dates.length === 1) return dateLabel(notice.dates[0], true);
   return first + " + " + (notice.dates.length - 1) + " more";

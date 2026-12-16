@@ -61,9 +61,23 @@ function parseDates(value: string): Pick<Notice, "dates" | "rangeEnd"> {
 
 const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
-function parseOperatingDays(value: string): Pick<Notice, "dates" | "rangeEnd"> {
-  const weekly = value.trim().match(/^every (\w+) from (.+?)(?:\s+\((\d+) services?\))?\.?$/i);
-  if (!weekly) return parseDates(value);
+function parseJourney(value: string): Pick<Notice, "dates" | "rangeEnd" | "tripCount"> {
+  const count = value.match(/\s*\(\s*(\d+)\s+(?:trips?|services?)\s*\)\.?$/i);
+  const tripCount = count ? Number(count[1]) : undefined;
+  const schedule = value.slice(0, count?.index).trim();
+  const weekly = schedule.match(/^every (\w+) from (.+)$/i);
+  if (!weekly) {
+    const result = parseDates(schedule);
+    if (tripCount === undefined) return result;
+    // A count alone doesn't establish which days the train operates.
+    const days = result.rangeEnd
+      ? (Date.parse(result.rangeEnd) - Date.parse(result.dates[0])) / 86400000 + 1
+      : result.dates.length;
+    if (!tripCount || tripCount > days || (!result.rangeEnd && tripCount !== days)) {
+      throw new Error("Check the journey dates and number of trips.");
+    }
+    return result.rangeEnd ? { ...result, tripCount } : result;
+  }
 
   const weekday = weekdays.indexOf(weekly[1].toLowerCase());
   if (weekday < 0) throw new Error("Check the weekly operating day.");
@@ -78,7 +92,7 @@ function parseOperatingDays(value: string): Pick<Notice, "dates" | "rangeEnd"> {
     dates.push(first.toISOString().slice(0, 10));
     first.setUTCDate(first.getUTCDate() + 7);
   }
-  if (!dates.length || (weekly[3] && dates.length !== Number(weekly[3]))) {
+  if (!dates.length || (tripCount !== undefined && dates.length !== tripCount)) {
     throw new Error("Check the operating day, date range, and number of services.");
   }
   return { dates };
@@ -176,9 +190,10 @@ function parseSection(number: string, route: string, text: string, reason?: stri
     ? service[0].trim()
     : route.replace(/\s+-\s+/g, " – ");
   if (!from || !to || route.length > 150 || /https?:|@/.test(route)) throw new Error("Check the train name and stations.");
-  const journey = text.match(/^(date of journey|journey dates?|journey commencing|operating days?)\b[ \t]*:?[ \t]*(.+)$/im);
-  if (!journey) throw new Error("Include the journey dates or an Operating Days line.");
-  const dates = /^operating/i.test(journey[1]) ? parseOperatingDays(journey[2]) : parseDates(journey[2]);
+  const journey = text.match(/^(?:date of journey|journey dates?|journey commencing|operating days?)\b *:? *(.+)$/im)
+    ?? text.match(/^from *:? *((?:[a-z]+ +)?\d{1,2}(?:st|nd|rd|th)?\b.+)$/im);
+  if (!journey) throw new Error("Include journey dates, a From date range or an Operating Days line.");
+  const dates = parseJourney(journey[1]);
   const common = { number, from, to, name, ...dates, reason };
   if (/\b(?:restored|withdrawn|stands cancelled|will now run)\b/i.test(text)) {
     throw new Error("Check this correction before publishing.");
@@ -211,10 +226,15 @@ function parseSection(number: string, route: string, text: string, reason?: stri
     return { ...common, status: "Rescheduled", change: oldTime.time + " → " + newTime.time,
       impact: "Leaves " + minutes + " min later" };
   }
-  const via = text.match(/diverted (?:to run )?via\s+(.+)/i)?.[1];
+  const via = text.match(/diverted (?:to run )?via\s+(.+)/i)?.[1]
+    ?? text.match(/^diverted route *: *(?:\n)?(.+)$/im)?.[1];
   if (via) {
-    const skipped = text.match(/skipping (?:stoppages|stops) at (.+)/i)?.[1];
-    if (!skipped || !/[.]$/.test(skipped)) throw new Error("Include the entire skipped-stops sentence ending with a period.");
+    if (/^(?:stoppages?|stops?) to be skipped/i.test(via)) throw new Error("Include the diverted route.");
+    const list = text.match(/^(?:stoppages?|stops?) to be skipped *:?((?:\n• .+)+)/im)?.[1];
+    const skipped = list
+      ? list.trim().split(/(?:^|\n)• /).filter(Boolean).join(", ")
+      : text.match(/skipping (?:stoppages|stops) at (.+\.)$/im)?.[1];
+    if (!skipped) throw new Error("Include a bulleted list of skipped stops or the complete skipped-stops sentence.");
     return { ...common, status: "Diverted", change: "Route change",
       impact: "Via " + via.split(/\s+-\s+|,/)[0], via, skipped };
   }
@@ -241,16 +261,33 @@ function parseSection(number: string, route: string, text: string, reason?: stri
   throw new Error("Check the service change and include the full announcement.");
 }
 
+function normalizePost(input: string) {
+  const lines = input.normalize("NFKC")
+    .replace(/\\([*_])|\\(?=\r?$)/gm, "$1")
+    .replace(/(\d)\ufe0f?\u20e3/g, "$1. ")
+    .replace(/[\u200b-\u200f\ufe0f]/g, "")
+    .replace(/[–—−]/g, "-")
+    .split(/\r?\n/);
+  // Keep bullets inside a skipped-stations list so the advisory and credits stay out.
+  let skippedList = false;
+  const clean: string[] = [];
+  for (const raw of lines) {
+    const line = raw.replace(/[*_]/g, "").replace(/^[^\p{L}\p{N}]+/u, "").replace(/[ \t]+/g, " ").trim();
+    if (!line) continue;
+    if (skippedList && /^\s*(?:[*-]\s+|[•▪●])/.test(raw)) {
+      clean.push("• " + line);
+      continue;
+    }
+    skippedList = /^(?:stoppages?|stops?) to be skipped *:?$/i.test(line);
+    clean.push(line);
+  }
+  return clean.join("\n");
+}
+
 export function parseNotices(input: string) {
   const notices: Notice[] = [];
   const errors: string[] = [];
-  const text = input.normalize("NFKC")
-    .replace(/(\d)\ufe0f?\u20e3/g, "$1. ")
-    .replace(/[\u200b-\u200f\ufe0f*_]/g, "")
-    .replace(/[–—−]/g, "-")
-    .split(/\r?\n/)
-    .map(line => line.replace(/^[^\p{L}\p{N}]+/u, "").replace(/[ \t]+/g, " ").trim())
-    .filter(Boolean).join("\n");
+  const text = normalizePost(input);
   const timetable = /^detailed stops and timings\b[^\n]*/im.exec(text);
   const summary = text.slice(0, timetable?.index);
   const sections = [...summary.matchAll(/^(?:(?:\d+[.)] *)?train *(?:no[.:]? *)?|\d+[.)] *)(\d{5})\b *-? *([^\n]*)$/gim)];
