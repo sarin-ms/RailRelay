@@ -1,3 +1,4 @@
+import type { NoticeEvent } from "./log.ts";
 import { parseNotices } from "./parse.ts";
 import type { Notice } from "../shared/notice.ts";
 import { noticePath } from "../shared/site.ts";
@@ -53,7 +54,8 @@ function sameNotice(previous: Notice, incoming: Notice) {
   return detailsWithoutTimetable(previous) === detailsWithoutTimetable(incoming);
 }
 
-export async function publish(db: D1Database, interaction: string, text: string, link: string, origin: string) {
+export async function publish(db: D1Database, interaction: string, text: string, link: string, origin: string,
+  events: NoticeEvent[]) {
   const source = sourceUrl(link);
   if (!source) return "Use a link to the WhatsApp channel post or an Indian Railways bulletin, or leave it blank.";
   const { notices, errors } = parseNotices(text);
@@ -71,6 +73,7 @@ export async function publish(db: D1Database, interaction: string, text: string,
     }
     let status = "Check conflicting notice";
     if (results[index * 2].meta.changes) {
+      events.push({ action: "Published", item, id: found.id });
       published++;
       status = "Published";
     } else {
@@ -84,6 +87,7 @@ export async function publish(db: D1Database, interaction: string, text: string,
             "UPDATE notices SET payload = ? WHERE id = ? AND payload = ? AND withdrawn IS NULL",
           ).bind(payload, found.id, found.payload).run();
           if (write.meta.changes) {
+            events.push({ action: "Updated", item: JSON.parse(payload), id: found.id });
             updated++;
             status = "Details added";
           } else {
@@ -99,8 +103,10 @@ export async function publish(db: D1Database, interaction: string, text: string,
   return [summary, ...errors, ...replies].join("\n");
 }
 
-export async function withdraw(db: D1Database, id: string) {
-  const result = await db.prepare("UPDATE notices SET withdrawn = ? WHERE id = ? AND withdrawn IS NULL")
-    .bind(new Date().toISOString(), id.trim()).run();
-  return result.meta.changes ? "Notice withdrawn from RailRelay." : "No active notice found with that ID.";
+export async function withdraw(db: D1Database, id: string, events: NoticeEvent[]) {
+  const result = await db.prepare("UPDATE notices SET withdrawn = ? WHERE id = ? AND withdrawn IS NULL RETURNING payload")
+    .bind(new Date().toISOString(), id.trim()).first<{ payload: string }>();
+  if (!result) return "No active notice found with that ID.";
+  events.push({ action: "Withdrawn", item: JSON.parse(result.payload), id: id.trim() });
+  return "Notice withdrawn from RailRelay.";
 }

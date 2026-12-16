@@ -11,6 +11,8 @@ export default defineConfig(({ mode }) => ({
       DISCORD_PUBLIC_KEY: bindings.secret(),
       DISCORD_GUILD_ID: bindings.secret(),
       DISCORD_CONTRIBUTORS: bindings.secret(),
+      DISCORD_LOG_CHANNEL_ID: bindings.secret(),
+      DISCORD_BOT_TOKEN: bindings.secret(),
       DB: bindings.d1(mode === "development"
         ? { id: "e16de19c-d139-472a-bc8d-a317c143e725" }
         : { name: "railrelay" }),

@@ -15,6 +15,8 @@ const origin = "https://railrelay.test";
 test("signed Discord events publish, deduplicate, query and withdraw notices", async t => {
   const keys = generateKeyPairSync("ed25519");
   const publicKey = keys.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+  const logs = [];
+  let limited = true;
   const replies = new Map();
   let releaseDownload;
   const slowDownload = new Promise(resolve => { releaseDownload = resolve; });
@@ -35,6 +37,8 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
       DISCORD_PUBLIC_KEY: publicKey,
       DISCORD_GUILD_ID: "400",
       DISCORD_CONTRIBUTORS: "500, 501",
+      DISCORD_BOT_TOKEN: "test-only-token",
+      DISCORD_LOG_CHANNEL_ID: "123456789012345678",
     },
     outboundService: async request => {
       const url = new URL(request.url);
@@ -56,6 +60,18 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
         return new Response(sample);
       }
       const data = await request.json();
+      if (url.pathname === "/api/v10/channels/123456789012345678/messages") {
+        assert.equal(request.method, "POST");
+        assert.equal(request.headers.get("authorization"), "Bot test-only-token");
+        assert.deepEqual(data.allowed_mentions.parse, []);
+        assert.ok(data.content.length <= 2000);
+        if (limited) {
+          limited = false;
+          return Response.json({ retry_after: 0.01 }, { status: 429 });
+        }
+        logs.push(data.content);
+        return Response.json({});
+      }
       const token = url.pathname.split("/").at(-3);
       assert.equal(request.method, "PATCH");
       assert.equal(token, "104");
@@ -206,6 +222,15 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   assert.match(diversionHtml, /7 trips in this window/);
   assert.match(diversionHtml, /Varanasi, Gyanpur Road, Prayagraj Jn/);
   assert.doesNotMatch(diversionHtml, /Rambagh|Passengers travelling|Railfans of Kerala/);
+
+  for (let i = 0; i < 80 && logs.length < 10; i++) await new Promise(resolve => setTimeout(resolve, 25));
+  const messages = logs.join("\n");
+  assert.equal(messages.match(/Published · 12218/g)?.length, 2);
+  assert.equal(messages.match(/Published · 22669/g)?.length, 1);
+  assert.match(messages, /Withdrawn · 12218/);
+  assert.match(messages, /Updated · 07331/);
+  assert.match(messages, /https:\/\/rail-relay-tau\.vercel\.app\/notices\/115-1/);
+  assert.doesNotMatch(messages, /Already published|conflicting|Unexpected notice layout|test-only-token/);
 
   // Mix publication times, windows and disjoint dates across a page boundary.
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(new Date());
