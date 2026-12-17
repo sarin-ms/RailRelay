@@ -64,3 +64,40 @@ test("validate each supported service change through the normal parser", async (
     assert.equal(result.notices[0]?.status, status, kind);
   }
 });
+
+test("AI ignores a pairing train and a repeated translated date", async () => {
+  const text = "Train 12625 from Thiruvananthapuram Central to New Delhi. The 21 December 2026 service is behind schedule by 45 minutes, " +
+    "following the late arrival of pairing train 12626.\n2026 ഡിസംബർ 21 വിവരങ്ങൾ.";
+  const parsed = await parseWithFallback(text, model(row, { ...row, number: "12626" }));
+  assert.deepEqual(parsed.errors, []);
+  assert.deepEqual(parsed.notices.map(n => [n.number, n.change]), [["12625", "+45 min"]]);
+  assert.equal((await parseWithFallback(text.replace("ഡിസംബർ 21", "ഡിസംബർ 20"), model(row))).notices.length, 0);
+});
+
+test("AI keeps an explicit Malayalam journey date", async () => {
+  const malayalam = "Train 12625 തിരുവനന്തപുരം - ന്യൂ ഡൽഹി. 2026 ഡിസംബർ 21 യാത്ര റദ്ദാക്കി.";
+  const parsed = await parseWithFallback(malayalam, model({
+    ...row, from: "തിരുവനന്തപുരം", to: "ന്യൂ ഡൽഹി", journey: "2026 ഡിസംബർ 21", kind: "cancel", detail: "റദ്ദാക്കി",
+  }));
+  assert.deepEqual(parsed.errors, []);
+  assert.deepEqual(parsed.notices.map(n => [n.number, n.dates, n.status]), [["12625", ["2026-12-21"], "Cancelled"]]);
+});
+
+test("AI only publishes the explicitly shortened segment", async () => {
+  const text = "Train 12625 from Thiruvananthapuram Central to New Delhi: the 21 December 2026 run will be short-terminated at Agra. " +
+    "Agra to New Delhi cancelled.";
+  const partial = { ...row, kind: "partial", detail: "Agra to New Delhi", secondary: "Agra" };
+  assert.equal((await parseWithFallback(text, model(partial))).notices[0]?.impact, "Agra → New Delhi cancelled");
+  assert.equal((await parseWithFallback(text, model({ ...partial, secondary: "New Delhi" }))).notices.length, 0);
+  assert.equal((await parseWithFallback(text, model({ ...partial, kind: "cancel", detail: "cancelled", secondary: "" }))).notices.length, 0);
+});
+
+test("AI can recover an unfamiliar special and keep the original overnight timetable", async () => {
+  const source = "Train 01234 from Kochi to Chennai. The Special starts on 21 December 2026, departing at 10:30 PM.\n" +
+    "Stops & timings:\nTrain No. 01234 Kochi to Chennai\nKochi - 10:30 PM\nChennai - 07:15 AM\nAdvance reservation opens on 19 December 2026.";
+  const parsed = await parseWithFallback(source, model({
+    number: "01234", from: "Kochi", to: "Chennai", journey: row.journey, kind: "special", detail: "10:30 PM", secondary: "",
+  }));
+  assert.deepEqual(parsed.errors, []);
+  assert.deepEqual(parsed.notices[0].stops.at(-1).arrival, { day: 2, time: "07:15" });
+});

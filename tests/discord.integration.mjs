@@ -246,6 +246,19 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   assert.equal(west.change, "+150 min");
   assert.equal(west.reason, "track work.");
 
+  const [reschedule, christmas] = await Promise.all(
+    ["inline-reschedule.txt", "christmas-special.txt"].map(name => readFile(new URL("./fixtures/" + name, import.meta.url), "utf8")),
+  );
+  assert.match(await submit("119", modal(reschedule)), /1 published/);
+  assert.equal((await feed("q=22656&date=2026-12-18"))[0].change, "05:00 → 10:00");
+  assert.equal((await feed("q=22655&date=2026-12-18")).length, 0);
+  assert.match(await submit("120", modal(christmas)), /2 published/);
+  assert.equal((await feed("q=06265&date=2026-12-21"))[0].stops.length, 20);
+  assert.equal((await feed("q=06266&date=2026-12-22"))[0].stops.at(-1).arrival.day, 2);
+  assert.equal((await feed("q=06265&date=2026-12-18")).length, 0);
+  const christmasHtml = await (await runtime.dispatchFetch(origin + "/notices/120-0")).text();
+  assert.match(christmasHtml, /Podanur Jn<\/th><td>00:18<small>Day 2/);
+
   // Mix publication times, windows and disjoint dates across a page boundary.
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(new Date());
   const day = offset => new Date(Date.parse(today) + offset * 86400000).toISOString().slice(0, 10);

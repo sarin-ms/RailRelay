@@ -18,8 +18,21 @@ function expandNumericDate(_raw: string, a: string, b: string, c: string) {
   return day + " " + months[Number(b) - 1] + " " + year;
 }
 
+const malayalamMonths = [
+  "ജനുവരി", "ഫെബ്രുവരി", "മാർച്ച്", "ഏപ്രിൽ", "മേയ്", "ജൂൺ", "ജൂലൈ", "ഓഗസ്റ്റ്",
+  "സെപ്റ്റംബർ", "ഒക്ടോബർ", "നവംബർ", "ഡിസംബർ",
+];
+
+export function normalizeMalayalamDates(text: string) {
+  const month = "(" + malayalamMonths.join("|") + ")";
+  const dates = new RegExp("\\b(20\\d{2}) +" + month + " +(\\d{1,2})\\b", "gu");
+  return text.replace(dates, (_, year, name, day) => day + " " + months[malayalamMonths.indexOf(name)] + " " + year)
+    .replace(new RegExp("\\b(\\d{1,2}) +" + month + " +(20\\d{2})\\b", "gu"),
+      (_, day, name, year) => day + " " + months[malayalamMonths.indexOf(name)] + " " + year);
+}
+
 function parseDates(value: string): Pick<Notice, "dates" | "rangeEnd"> {
-  const text = value.toLowerCase()
+  const text = normalizeMalayalamDates(value).toLowerCase()
     .replace(/\b(\d{1,4})[./-](\d{1,2})[./-](\d{1,4})\b/g, expandNumericDate)
     .replace(/\b(?:until|till)\b/g, "to")
     .replace(/(\d)(st|nd|rd|th)\b/g, "$1")
@@ -327,12 +340,23 @@ export function normalizePost(input: string) {
   return clean.join("\n");
 }
 
+export function splitTimetable(text: string) {
+  const heading = /^(?:(?:detailed )?stops (?:and|&) timings|station-wise timings|detailed timetable)\b[^\n]*/im.exec(text);
+  return {
+    summary: heading ? text.slice(0, heading.index) : text,
+    timetable: heading ? text.slice(heading.index + heading[0].length) : "",
+  };
+}
+
+export function attachTimetable(timetable: string, notices: Notice[], errors: string[]) {
+  if (timetable) attachStops(timetable, notices, errors);
+}
+
 export function parseNotices(input: string) {
   const notices: Notice[] = [];
   const errors: string[] = [];
   const text = normalizePost(input);
-  const timetable = /^detailed stops and timings\b[^\n]*/im.exec(text);
-  const summary = text.slice(0, timetable?.index);
+  const { summary, timetable } = splitTimetable(text);
   // Bare numbers are headings only if a station pair follows, never a train pair like 22669/22670.
   const candidates = [...summary.matchAll(/^(?:(?:\d+[.)] *)?train *(?:(?:no|number)\b[.: ]*)?|\d+[.)] *|(?=\d{5} +(?:- *)?\p{L}.+ (?:-|to|→|->) ))(\d{5})\b *[:-]? *([^\n]*)$/gimu)];
   // A sentence can repeat the preceding train number before giving its journey date.
@@ -361,6 +385,6 @@ export function parseNotices(input: string) {
       errors.push(section[1] + " · " + (error instanceof Error ? error.message : "Check this section."));
     }
   }
-  if (timetable) attachStops(text.slice(timetable.index + timetable[0].length), notices, errors);
+  attachTimetable(timetable, notices, errors);
   return { notices, errors };
 }
