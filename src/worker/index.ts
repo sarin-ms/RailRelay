@@ -6,6 +6,7 @@ import { noticePage, sitemap, termsPage } from "./search-pages.ts";
 interface Row {
   id: string;
   journeyDate: string;
+  archived: number;
   payload: string;
   published: string;
   source: string;
@@ -19,6 +20,7 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
   const date = params.get("date");
   const status = params.get("status");
   const id = params.get("id");
+  const scope = params.get("scope");
 
   if (id) {
     terms.push("id = ?");
@@ -48,11 +50,14 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
     terms.push("status = ?");
     values.push(status);
   }
+  const scopeFilter = !id && scope === "archive" ? "WHERE archived = 1"
+    : !id && scope === "active" ? "WHERE archived = 0" : "";
   const offset = Math.max(0, Math.min(100000, Number.parseInt(params.get("offset") || "0", 10) || 0));
   // Sort before pagination. A list can skip days, while a window remains active throughout.
   const { results } = await db.prepare(`
-    WITH reference(day) AS (VALUES (?)), matches AS (
+    WITH reference(day, today) AS (VALUES (?, ?)), matches AS (
       SELECT id, payload, published, source,
+        last_date < today AND coalesce(json_extract(payload, '$.effectiveFrom'), 0) <> 1 AS archived,
         last_date < day AND coalesce(json_extract(payload, '$.effectiveFrom'), 0) <> 1 AS past,
         first_date < day AND coalesce(json_extract(payload, '$.effectiveFrom'), 0) = 1 AS established,
         CASE
@@ -64,13 +69,14 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
         END AS journeyDate
       FROM notices, reference WHERE ${terms.join(" AND ")}
     )
-    SELECT id, payload, published, source, journeyDate FROM matches
+    SELECT id, payload, published, source, journeyDate, archived FROM matches
+    ${scopeFilter}
     ORDER BY past, established, CASE WHEN NOT past THEN journeyDate END ASC, journeyDate DESC,
              published DESC, id DESC LIMIT 13 OFFSET ?
-  `).bind(date || today, ...values, offset).all<Row>();
+  `).bind(date || today, today, ...values, offset).all<Row>();
 
-  const items = results.slice(0, 12).map(({ payload, ...meta }) => ({
-    ...JSON.parse(payload) as Notice, ...meta,
+  const items = results.slice(0, 12).map(({ payload, archived, ...meta }) => ({
+    ...JSON.parse(payload) as Notice, ...meta, archived: Boolean(archived),
   }));
   return { today, items, more: results.length > 12 };
 }

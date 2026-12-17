@@ -46,6 +46,7 @@ export interface Notice {
 export interface PublishedNotice extends Notice {
   id: string;
   journeyDate: string;
+  archived?: boolean;
   published: string;
   source: string;
   sample?: boolean;

@@ -12,8 +12,9 @@ function noticeContent(item: PublishedNotice) {
     ["Skipped stops", item.skipped],
   ].map(([label, value]) => value ? "<dt>" + label + "</dt><dd>" + escapeHtml(value) + "</dd>" : "").join("");
   const source = new URL(item.source);
-  return '<article class="notice-page"><a href="/">← All train updates</a><header class="notice-page-header">' +
-    '<p>' + escapeHtml(item.status) + " · Train " + escapeHtml(item.number) + '</p>' +
+  const back = item.archived ? '<a href="/?view=archive">← Archived updates</a>' : '<a href="/">← All train updates</a>';
+  return '<article class="notice-page">' + back + '<header class="notice-page-header">' +
+    '<p>' + escapeHtml(item.status) + " · Train " + escapeHtml(item.number) + (item.archived ? " · Archived" : "") + '</p>' +
     '<h1>' + escapeHtml(item.name) + '</h1><p>' + escapeHtml(item.from + " → " + item.to) + '</p>' +
     '<p><strong>' + escapeHtml(item.change) + '</strong> · ' + escapeHtml(item.impact) + '</p></header>' +
     '<dl>' + fields + '</dl>' +
@@ -54,6 +55,7 @@ export function termsPage(template: Response) {
         A train could still be delayed, diverted or cancelled. Confirm your journey with
         <a href="https://enquiry.indianrail.gov.in/ntes/">NTES</a> or station staff before travelling.</p>
         <p>Times are in Indian Standard Time. The journey date is the date the train starts from its origin.
+        Expired notices are available in the archive.
         A notice covering a date range may apply to only some trips in that window.</p></section>
       <section><h2>Timetables and search</h2><p>Regular timetables describe planned stops.
         They can differ from actual service. When a search needs a timetable lookup,

@@ -37,6 +37,8 @@ addIcons(document);
 const query = document.querySelector<HTMLInputElement>("#query")!;
 const date = document.querySelector<HTMLInputElement>("#date")!;
 const filters = document.querySelector<HTMLElement>("#filters")!;
+const activeView = document.querySelector<HTMLAnchorElement>("#activeView")!;
+const archiveView = document.querySelector<HTMLAnchorElement>("#archiveView")!;
 const reset = document.querySelector<HTMLButtonElement>("#reset")!;
 const more = document.querySelector<HTMLButtonElement>("#more")!;
 const feed = document.querySelector<HTMLElement>("#feed")!;
@@ -44,9 +46,10 @@ const feedback = document.querySelector<HTMLElement>("#feedback")!;
 const modal = document.querySelector<HTMLDialogElement>("#modal")!;
 const body = document.querySelector<HTMLElement>("#modalBody")!;
 const card = document.querySelector<HTMLTemplateElement>("#card")!;
+const feedViews = [[activeView, false], [archiveView, true]] as const;
 function cardDate(item: PublishedNotice, today: string) {
   if (!item.journeyDate || !today) return journeys(item);
-  const past = item.journeyDate < today;
+  const past = item.archived || item.journeyDate < today;
   if (item.effectiveFrom) return journeys(item);
   if (item.rangeEnd) {
     const prefix = past ? "Past · " : item.dates[0] <= today ? "Active · " : "";
@@ -97,6 +100,7 @@ function showNotice(item: PublishedNotice) {
     description.textContent = value;
     info.append(term, description);
   }
+  if (item.archived) field("Notice status", "Archived");
   field("Route", item.from + " → " + item.to);
   field(item.status, item.change + " · " + item.impact);
   field(item.effectiveFrom ? "Effective date" : item.rangeEnd ? "Journey window" : "Journey start dates", journeys(item, true));
@@ -153,6 +157,7 @@ modal.addEventListener("close", () => {
 });
 
 let selected = "";
+let archivedView = false;
 let request: AbortController | undefined;
 let pendingSearch: number | undefined;
 let refresh: number | undefined;
@@ -208,7 +213,16 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
   const params = currentFilters();
   const active = params.size > 0;
   reset.hidden = !active;
-  document.querySelector("#feedTitle")!.textContent = active ? "Matching updates" : "Updates by journey date";
+  document.querySelector("#feedTitle")!.textContent = archivedView ? "Archived updates"
+    : active ? "Matching updates" : "Updates by journey date";
+  for (const [link, archived] of feedViews) {
+    link.href = feedUrl(archived).href;
+    if (archivedView === archived) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  // A date search from the main feed can also find archived notices for that day.
+  if (archivedView) params.set("scope", "archive");
+  else if (!date.value) params.set("scope", "active");
   document.querySelector("#dateLabel")!.textContent = date.value ? dateLabel(date.value, true) : "Any date";
   for (const filter of filters.querySelectorAll("button")) {
     filter.setAttribute("aria-pressed", String(filter.dataset.status === selected));
@@ -243,7 +257,7 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
     const pastOnly = !date.value && result.items.every(item => item.journeyDate < result.today);
     const exact = /^\d{5}$/.test(term);
     const name = /^[\p{L}][\p{L} .'-]{3,59}$/u.test(term);
-    if (mode !== "append" && !selected && ((exact && pastOnly) || (!displayed.size && (exact || name)))) {
+    if (!archivedView && mode !== "append" && !selected && ((exact && pastOnly) || (!displayed.size && (exact || name)))) {
       setFeedback("");
       await showSchedule(term, date.value, signal, number => {
         query.value = number;
@@ -251,7 +265,7 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
       });
     } else if (displayed.size) setFeedback("");
     else if (active) setFeedback("No notices found for these filters.", "Clear filters");
-    else setFeedback("No notices published yet.");
+    else setFeedback(archivedView ? "No archived updates yet." : "No active notices.");
   } catch {
     if (!signal.aborted && mode !== "refresh") setFeedback("Couldn’t load updates.", "Try again");
   } finally {
@@ -259,10 +273,16 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
   }
 }
 
+function feedUrl(archived: boolean) {
+  const url = new URL("/", location.origin);
+  const params = currentFilters();
+  if (archived) params.set("view", "archive");
+  url.search = params.toString();
+  return url;
+}
+
 function applyFilters() {
-  const url = new URL(location.origin);
-  url.search = currentFilters().toString();
-  history.replaceState(null, "", url);
+  history.replaceState(null, "", feedUrl(archivedView));
   load();
 }
 
@@ -274,6 +294,16 @@ function clearFilters() {
 }
 
 if (feed) {
+  for (const [link, archived] of feedViews) {
+    link.addEventListener("click", event => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (archivedView === archived) return;
+      archivedView = archived;
+      history.pushState(null, "", feedUrl(archived));
+      load();
+    });
+  }
   for (const value of ["", ...statuses]) {
     const button = document.createElement("button");
     button.dataset.status = value;
@@ -301,6 +331,7 @@ if (feed) {
 
 async function restore() {
   const params = new URLSearchParams(location.search);
+  archivedView = params.get("view") === "archive";
   query.value = params.get("q") || "";
   date.value = params.get("date") || "";
   selected = statuses.find(status => status === params.get("status")) || "";

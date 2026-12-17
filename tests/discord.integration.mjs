@@ -327,9 +327,33 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   await db.batch(rows.map((row, i) => db.prepare(
     "INSERT INTO notices(id, payload, published, source) VALUES(?, ?, ?, ?)",
   ).bind("order-" + i, JSON.stringify({ ...row, number: "9" + (1000 + i), name: "OrderCheck",
-    status: "Delayed", from: "A", to: "B" }), day(i), origin)));
+    status: "Delayed", from: "A", to: "B", change: "+30 min", impact: "Planned delay en route" }), day(i), origin)));
   const ordered = [...await feed("q=OrderCheck"), ...await feed("q=OrderCheck&offset=12")];
   assert.deepEqual(ordered.map(n => n.journeyDate), [0, 0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, -1, -2].map(day));
   assert.deepEqual(ordered.slice(0, 2).map(n => n.id), ["order-4", "order-2"]);
-  assert.equal((await feed("q=OrderCheck&date=" + day(-7))).every(n => n.journeyDate === day(-7)), true);
+  const historic = await feed("q=OrderCheck&date=" + day(-7));
+  assert.equal(historic.every(n => n.journeyDate === day(-7)), true);
+  assert.deepEqual(historic.map(n => n.archived).sort(), [false, true]);
+
+  const ongoing = { dates: [day(-10)], effectiveFrom: true, number: "92000", name: "OrderCheck",
+    status: "Stop added", from: "A", to: "B" };
+  await db.prepare("INSERT INTO notices (id, payload, published, source) VALUES (?, ?, ?, ?)")
+    .bind("order-ongoing", JSON.stringify(ongoing), day(-10), origin).run();
+  const [archived, reachable, active] = await Promise.all([
+    feed("q=OrderCheck&scope=archive"),
+    feed("id=order-1&scope=active"),
+    feed("q=OrderCheck&scope=active"),
+  ]);
+  assert.deepEqual(archived.map(n => n.id), ["order-1", "order-3"]);
+  assert.ok(archived.every(n => n.archived));
+  assert.equal(reachable[0].archived, true);
+  assert.equal(active.length, 12);
+  assert.ok(active.every(n => !n.archived));
+  assert.ok(active.some(n => n.id === "order-4"));
+  assert.ok(active.some(n => n.id === "order-2"));
+  const [stillCurrent] = await feed("q=92000&scope=active");
+  assert.equal(stillCurrent.archived, false);
+  const archivedPage = await runtime.dispatchFetch(origin + "/notices/order-1");
+  assert.equal(archivedPage.status, 200);
+  assert.match(await archivedPage.text(), /view=archive">← Archived updates/);
 });
