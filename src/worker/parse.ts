@@ -195,6 +195,9 @@ function journeyFor(text: string) {
   if (!matches.length) {
     matches.push(...text.matchAll(/^(?:from|on)\b *:? *((?:[a-z]+ +)?\d{1,4}(?:st|nd|rd|th)?\b.+)$/gim));
   }
+  if (!matches.length) {
+    matches.push(...text.matchAll(/\b(?:commenc(?:ing|es)|start(?:ing|s)) (?:its |the )?journey(?: from [^,\n]{1,100}?)? on ([^.\n]*?\b20\d{2})(?=,? (?:will|is |shall)|[.]?$)/gim));
+  }
   if (!matches.length) throw new Error("Add a journey date, e.g. Journey date: 16 January 2027.");
   if (matches.length > 1) throw new Error("Combine the journey dates on one line or split the notices.");
   return parseJourney(matches[0][1]);
@@ -205,14 +208,15 @@ function parseSection(number: string, route: string, text: string, reason?: stri
   const header = route.split(/\s+-\s+/);
   if (header.length !== 2) throw new Error("Separate the origin and destination with a dash.");
   const from = header[0].trim();
-  const service = header[1].match(/\s+(?:(?:kerala sampark kranti|weekly|humsafar)\s+)?(?:sf\s+|superfast\s+)?(?:express(?: special)?|passenger|memu|special|mail)\s*$/i);
+  const service = header[1].match(/\s+(?:(?:kerala sampark kranti|weekly|humsafar|west coast)\s+)?(?:sf\s+|superfast\s+)?(?:express(?: special)?|passenger|memu|special|mail)\s*$/i);
   let to = header[1].slice(0, service?.index).trim();
   const name = service && /sampark kranti/i.test(service[0])
     ? service[0].trim()
     : route.replace(/\s+-\s+/g, " – ");
   if (!from || !to || route.length > 150 || /https?:|@/.test(route)) throw new Error("Check the train name and stations.");
   const dates = journeyFor(text);
-  const common = { number, from, to, name, ...dates, reason };
+  const localReason = text.match(/^reason *[:\-] *(?:due to )?(.{1,400})$/im)?.[1];
+  const common = { number, from, to, name, ...dates, reason: localReason ?? reason };
   if (/\b(?:restored|withdrawn|stands cancelled|will now run|not (?:be |remain )?(?:delayed|cancelled|diverted|rescheduled))\b/i.test(text)) {
     throw new Error("Check this correction before publishing.");
   }
@@ -309,7 +313,13 @@ export function parseNotices(input: string) {
   const timetable = /^detailed stops and timings\b[^\n]*/im.exec(text);
   const summary = text.slice(0, timetable?.index);
   // Bare numbers are headings only if a station pair follows, never a train pair like 22669/22670.
-  const sections = [...summary.matchAll(/^(?:(?:\d+[.)] *)?train *(?:(?:no|number)\b[.: ]*)?|\d+[.)] *|(?=\d{5} +(?:- *)?\p{L}.+ (?:-|to|→|->) ))(\d{5})\b *[:-]? *([^\n]*)$/gimu)];
+  const candidates = [...summary.matchAll(/^(?:(?:\d+[.)] *)?train *(?:(?:no|number)\b[.: ]*)?|\d+[.)] *|(?=\d{5} +(?:- *)?\p{L}.+ (?:-|to|→|->) ))(\d{5})\b *[:-]? *([^\n]*)$/gimu)];
+  // A sentence can repeat the preceding train number before giving its journey date.
+  const sections = candidates.filter((section, i) => {
+    const previous = candidates[i - 1];
+    return !previous || previous[1] !== section[1] ||
+      !/\b(?:commenc(?:ing|es)|start(?:ing|s)) (?:its |the )?journey\b/i.test(section[2]);
+  });
   const intro = summary.slice(0, sections[0]?.index);
   const reason = intro.match(/^due to ([^,\n]{1,200})/im)?.[1];
   if (!sections.length || sections.length > 15) {

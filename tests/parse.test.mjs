@@ -203,3 +203,21 @@ test("do not guess at ambiguous dates, corrections, negation or partial posts", 
     assert.ok(result.errors.length);
   }
 });
+
+const westCoast = "🚨 *TRAIN DELAY UPDATE* 🚨\n\n🔴 *22638 – Mangaluru Central – Dr MGR Chennai Central West Coast SF Express*\n\n*Train No. 22638 West Coast SF Express*, commencing its journey from Mangaluru Central on *18th December 2026*, will be *delayed enroute by 2 hours and 30 minutes.*\n\n*Reason: Due to track and power block work for the construction of Foot Over Bridge (FOB) girders in Chennai Division.*\n\n*Community bulletin* ✅";
+
+test("a repeated train number inside a delay sentence stays with the route", () => {
+  for (const input of [westCoast, westCoast.replaceAll("*", "\\*").replaceAll("\n", "\\\r\n")]) {
+    const { notices, errors } = parseNotices(input);
+    assert.deepEqual(errors, []);
+    assert.equal(notices.length, 1);
+    const [train] = notices;
+    assert.equal(train.number, "22638");
+    assert.equal(train.from, "Mangaluru Central");
+    assert.equal(train.to, "Dr MGR Chennai Central");
+    assert.deepEqual(train.dates, ["2026-12-18"]);
+    assert.equal(train.change, "+150 min");
+    assert.equal(train.status, "Delayed");
+    assert.match(train.reason, /Foot Over Bridge/);
+  }
+});

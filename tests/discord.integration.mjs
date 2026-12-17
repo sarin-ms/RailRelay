@@ -237,6 +237,15 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   assert.match(messages, /https:\/\/rail-relay-tau\.vercel\.app\/notices\/115-1/);
   assert.doesNotMatch(messages, /Already published|conflicting|Unexpected notice layout|test-only-token/);
 
+  const westCoast = "22638 – Mangaluru Central – Dr MGR Chennai Central West Coast SF Express\n" +
+    "Train No. 22638 West Coast SF Express, commencing its journey from Mangaluru Central on 18th December 2026, " +
+    "will be delayed enroute by 2 hours and 30 minutes.\nReason: Due to track work.";
+  assert.match(await submit("117", modal(westCoast)), /1 published/);
+  assert.match(await submit("118", modal(westCoast)), /Already published/);
+  const [west] = await feed("q=22638&date=2026-12-18");
+  assert.equal(west.change, "+150 min");
+  assert.equal(west.reason, "track work.");
+
   // Mix publication times, windows and disjoint dates across a page boundary.
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(new Date());
   const day = offset => new Date(Date.parse(today) + offset * 86400000).toISOString().slice(0, 10);
