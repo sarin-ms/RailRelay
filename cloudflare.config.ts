@@ -8,6 +8,7 @@ export default defineConfig(({ mode }) => ({
     assets: { runWorkerFirst: ["/api/*", "/notices/*", "/terms", "/terms/", "/sitemap.xml"] },
     env: {
       ASSETS: bindings.assets(),
+      AI: bindings.ai(),
       DISCORD_PUBLIC_KEY: bindings.secret(),
       DISCORD_GUILD_ID: bindings.secret(),
       DISCORD_CONTRIBUTORS: bindings.secret(),

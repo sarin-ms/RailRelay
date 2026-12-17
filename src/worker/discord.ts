@@ -61,13 +61,14 @@ function noticeForm() {
   });
 }
 
-async function processAction(input: Interaction, db: D1Database, origin: string, events: NoticeEvent[]) {
+async function processAction(input: Interaction, env: Env, origin: string, events: NoticeEvent[]) {
+  const db = env.DB;
   const data = input.data;
   const option = (name: string) => data.options?.find(item => item.name === name)?.value ?? "";
   if (input.type === 2 && data.name === "withdraw") return withdraw(db, option("id"), events);
   if (input.type === 5) {
     const field = (name: string) => data.components?.find(row => row.component.custom_id === name)?.component.value ?? "";
-    return publish(db, input.id, field("notice"), field("source"), origin, events);
+    return publish(db, input.id, field("notice"), field("source"), origin, events, env.AI);
   }
   const file = data.resolved?.attachments?.[option("file")];
   if (!file || file.size > 32768 || !file.filename.toLowerCase().endsWith(".txt")) {
@@ -79,7 +80,7 @@ async function processAction(input: Interaction, db: D1Database, origin: string,
   if (!response.ok) return "Couldn’t read that attachment. Please reattach it.";
   const text = await response.text();
   if (text.length > 32768) return "Split this notice into smaller files.";
-  return publish(db, input.id, text, option("source"), origin, events);
+  return publish(db, input.id, text, option("source"), origin, events, env.AI);
 }
 
 async function finish(input: Interaction, result: Promise<string>) {
@@ -133,7 +134,7 @@ export async function discord(request: Request, env: Env, ctx: ExecutionContext)
     return reply("Use /notice to publish a railway update.");
   }
   const events: NoticeEvent[] = [];
-  const result = processAction(input, env.DB, new URL(request.url).origin, events).catch(error => {
+  const result = processAction(input, env, new URL(request.url).origin, events).catch(error => {
     console.error(JSON.stringify({ message: "Notice import failed", interaction: input.id,
       type: error instanceof Error ? error.name : "Unknown" }));
     return "Import failed. Check the feed and resubmit the notice.";

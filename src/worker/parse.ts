@@ -283,7 +283,7 @@ function parseSection(number: string, route: string, text: string, reason?: stri
   throw new Error("Check the service change and include the full announcement.");
 }
 
-function normalizePost(input: string) {
+export function normalizePost(input: string) {
   const lines = input.normalize("NFKC")
     .replace(/\\([*_])|\\(?=\r?$)/gm, "$1")
     .replace(/(\d)\ufe0f?\u20e3/g, "$1. ")

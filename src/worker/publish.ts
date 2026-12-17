@@ -1,5 +1,5 @@
 import type { NoticeEvent } from "./log.ts";
-import { parseNotices } from "./parse.ts";
+import { parseWithFallback } from "./extract.ts";
 import type { Notice } from "../shared/notice.ts";
 import { noticePath } from "../shared/site.ts";
 
@@ -55,10 +55,10 @@ function sameNotice(previous: Notice, incoming: Notice) {
 }
 
 export async function publish(db: D1Database, interaction: string, text: string, link: string, origin: string,
-  events: NoticeEvent[]) {
+  events: NoticeEvent[], ai?: Ai) {
   const source = sourceUrl(link);
   if (!source) return "Use a link to the WhatsApp channel post or an Indian Railways bulletin, or leave it blank.";
-  const { notices, errors } = parseNotices(text);
+  const { notices, errors } = await parseWithFallback(text, ai);
   if (!notices.length) return ["Nothing published. Check the following and retry /notice.", ...errors].join("\n");
   const queries = notices.flatMap((item, index) => statements(db, item, interaction + "-" + index, source));
   const results = await db.batch<{ id: string; payload: string }>(queries);
