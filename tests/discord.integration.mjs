@@ -68,12 +68,16 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
         assert.equal(request.method, "POST");
         assert.equal(request.headers.get("authorization"), "Bot test-only-token");
         assert.deepEqual(data.allowed_mentions.parse, []);
-        assert.ok(data.content.length <= 2000);
+        assert.equal(data.content, undefined);
+        assert.ok(data.embeds.length >= 1 && data.embeds.length <= 10);
+        const length = data.embeds.reduce((sum, embed) => sum + embed.title.length + embed.author.name.length +
+          (embed.description?.length ?? 0) + embed.fields.reduce((size, field) => size + field.name.length + field.value.length, 0), 0);
+        assert.ok(length <= 6000);
         if (limited) {
           limited = false;
           return Response.json({ retry_after: 0.01 }, { status: 429 });
         }
-        logs.push(data.content);
+        logs.push(...data.embeds);
         return Response.json({});
       }
       const token = url.pathname.split("/").at(-3);
@@ -228,14 +232,23 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   assert.match(diversionHtml, /Varanasi, Gyanpur Road, Prayagraj Jn/);
   assert.doesNotMatch(diversionHtml, /Rambagh|Passengers travelling|Community bulletin/);
 
-  for (let i = 0; i < 80 && logs.length < 10; i++) await new Promise(resolve => setTimeout(resolve, 25));
-  const messages = logs.join("\n");
-  assert.equal(messages.match(/Published · 12218/g)?.length, 2);
-  assert.equal(messages.match(/Published · 22669/g)?.length, 1);
-  assert.match(messages, /Withdrawn · 12218/);
-  assert.match(messages, /Updated · 07331/);
-  assert.match(messages, /https:\/\/rail-relay-tau\.vercel\.app\/notices\/115-1/);
-  assert.doesNotMatch(messages, /Already published|conflicting|Unexpected notice layout|test-only-token/);
+  for (let i = 0; i < 80 && !logs.some(log => log.url?.endsWith("/115-1")); i++) {
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  function matchingLog(action, number) {
+    return logs.filter(log => log.author.name === "RailRelay · " + action && log.title.startsWith(number + " · "));
+  }
+  assert.equal(matchingLog("Published", "12218").length, 2);
+  assert.equal(matchingLog("Published", "22669").length, 1);
+  const [withdrawn] = matchingLog("Withdrawn", "12218");
+  const [updated] = matchingLog("Updated", "07331");
+  assert.ok(withdrawn && !withdrawn.url);
+  assert.ok(updated?.url.endsWith("/108-0"));
+  const [diverted] = matchingLog("Published", "22670");
+  assert.equal(diverted.url, "https://rail-relay-tau.vercel.app/notices/115-1");
+  assert.equal(diverted.fields.find(field => field.name === "Update type").value, "Diverted");
+  assert.notEqual(updated.color, withdrawn.color);
+  assert.doesNotMatch(JSON.stringify(logs), /Already published|conflicting|Unexpected notice layout|test-only-token/);
 
   const westCoast = "22638 – Mangaluru Central – Dr MGR Chennai Central West Coast SF Express\n" +
     "Train No. 22638 West Coast SF Express, commencing its journey from Mangaluru Central on 18th December 2026, " +
@@ -291,6 +304,17 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   assert.deepEqual(publishedPassenger.results.filter(n => n.first_date === "2027-01-25"), [{ train: "66325", first_date: "2027-01-25" }]);
   assert.equal((await feed("q=66325&date=2027-01-24")).length, 0);
   assert.equal((await feed("q=66325&date=2027-01-25"))[0].status, "Cancelled");
+
+  for (let i = 0; i < 80 && !logs.some(log => log.description?.includes("/126-14")); i++) {
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  const bulkLogs = logs.filter(log => log.description?.includes("/126-0"));
+  assert.equal(bulkLogs.length, 1);
+  assert.equal(bulkLogs[0].title, "15 trains · Full cancellation");
+  assert.equal(bulkLogs[0].fields.find(field => field.name === "Journey date").value, "24 Jan 2027");
+  assert.equal(bulkLogs[0].description.split("\n").length, 15);
+  assert.match(bulkLogs[0].description, /\[56101\]\(https:\/\/rail-relay-tau\.vercel\.app\/notices\/126-14\)/);
+  assert.ok(matchingLog("Published", "66325")[0]?.url.endsWith("/126-15"));
 
   // Mix publication times, windows and disjoint dates across a page boundary.
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(new Date());
