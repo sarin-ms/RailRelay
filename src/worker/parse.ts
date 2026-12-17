@@ -218,17 +218,17 @@ function parseStationTimings(text: string): StationTimingChange[] {
 
 const effectiveLine = /^((?:effective from|with effect from|w\.?e\.?f\.?)\b[.: ]*(?:\n)?\d[^\n]*|(?:effective from|with effect from|w\.?e\.?f\.?)\b[.: ]*(?:\n)?[A-Za-z]{3,9} +\d[^\n]*)$/gim;
 
+const journeyLine = /^(?:dates? of journey|journey (?:start dates?|dates?|commencing(?: dates?)?|starting)|operating (?:dates?|days?)|effective dates?|jco|doj|dates?)\b *[:\-]? *(?:\n)?(.+)$/gim;
+
 export function sharedJourneyLine(intro: string) {
   const effective = [...intro.matchAll(effectiveLine)].map(match => match[1]);
-  const dated = [...intro.matchAll(/^(?:dates? of journey|journey (?:start )?dates?|operating days?)\b *[:\-]? *(?:\n)?(.+)$/gim)]
-    .map(match => match[1]);
+  const dated = [...intro.matchAll(journeyLine)].map(match => match[1]);
   const values = [...effective, ...dated];
   return values.length === 1 ? values[0] : undefined;
 }
 
 function journeyFor(text: string, shared?: string) {
-  const labels = /^(?:dates? of journey|journey (?:start dates?|dates?|commencing(?: dates?)?|starting)|operating (?:dates?|days?)|effective dates?|jco|doj|dates?)\b *[:\-]? *(?:\n)?(.+)$/gim;
-  const matches = [...text.matchAll(labels), ...text.matchAll(effectiveLine)];
+  const matches = [...text.matchAll(journeyLine), ...text.matchAll(effectiveLine)];
   if (!matches.length) {
     matches.push(...text.matchAll(/^(?:from|on)\b *:? *((?:[a-z]+ +)?\d{1,4}(?:st|nd|rd|th)?\b.+)$/gim));
   }
@@ -264,12 +264,13 @@ function parseAddedStops(text: string) {
   });
 }
 
-function parseSection(number: string, route: string, text: string, intro: string, shared?: string): Notice {
+function parseSection(number: string, route: string, text: string, intro: string, shared?: string,
+  cancellation?: CancellationScope): Notice {
   route = route.replace(/\s+(?:to|→|->)\s+/i, " - ");
   const header = route.split(/\s+-\s+/);
   if (header.length !== 2) throw new Error("Separate the origin and destination with a dash.");
   const from = header[0].trim();
-  const service = header[1].match(/\s+(?:(?:kerala sampark kranti|weekly|humsafar|west coast)\s+)?(?:sf\s+|superfast\s+)?(?:express(?: special)?|passenger|memu|special|mail)\s*$/i);
+  const service = header[1].match(/\s+(?:(?:kerala sampark kranti|weekly|humsafar|west coast|ernad|parsuram|intercity|vande bharat|executive)\s+)?(?:sf\s+|superfast\s+)?(?:express(?: special)?|passenger|memu|special|mail)\s*$/i);
   let to = header[1].slice(0, service?.index).trim();
   const name = service && /sampark kranti/i.test(service[0])
     ? service[0].trim()
@@ -283,7 +284,7 @@ function parseSection(number: string, route: string, text: string, intro: string
   if (/\b(?:restored|withdrawn|stands cancelled|will now run|not (?:be |remain )?(?:delayed|cancelled|diverted|rescheduled))\b/i.test(text)) {
     throw new Error("Check this correction before publishing.");
   }
-  if (/\b(?:partial(?:ly)? cancel\w+|short[- ]terminat\w+)\b/i.test(text)) {
+  if (cancellation === "partial" || /\b(?:partial(?:ly)? cancel\w+|short[- ]terminat\w+)\b/i.test(text)) {
     const segment = text.match(/\bservice between (.+?) and (.+?) (?:will (?:remain|be)|is) (?:partially )?cancelled\b/i);
     const terminatesAt = text.match(/\bshort[- ]terminated at ([^.\n]+)/i)?.[1]?.trim();
     if (!segment || !terminatesAt) throw new Error("Include the short-termination station and the cancelled stretch.");
@@ -345,6 +346,9 @@ function parseSection(number: string, route: string, text: string, intro: string
   if (/^(?:(?:(?:the )?train(?: service)? |service )?(?:will (?:be|remain)|is) )?(?:fully )?cancelled(?: in full)?(?: on (?:the )?(?:above[- ]mentioned|specified) dates)?[.]? *$/im.test(text)) {
     return { ...common, status: "Cancelled", change: "Full route", impact: "Service cancelled" };
   }
+  if (cancellation === "full" && !/\b(?:cancell?ed only|short[- ]originat\w*|cancelled between|cancelled on the section)\b/i.test(text)) {
+    return { ...common, status: "Cancelled", change: "Full route", impact: "Service cancelled" };
+  }
   const departure = text.match(/^(?:departure[ \t]*:[ \t]*|departs[ \t]+)(.+)$/im);
   if (/special/i.test(name) && departure) {
     const arrival = text.match(/^(?:arrival[ \t]*:[ \t]*|arrives[ \t]+)(.+?) at (\d.*)$/im);
@@ -379,7 +383,14 @@ export function normalizePost(input: string) {
     skippedList = /^(?:stoppages?|stops?) to be skipped *:?$/i.test(line);
     clean.push(line);
   }
-  return clean.join("\n");
+  const text = clean.join("\n");
+  // A forwarded bulletin can be pasted more than once, including its footer and timetable.
+  for (let i = 1; i <= clean.length / 2; i++) {
+    if (clean[i] !== clean[0] || clean.length % i !== 0) continue;
+    const first = clean.slice(0, i).join("\n");
+    if (text === Array(clean.length / i).fill(first).join("\n")) return first;
+  }
+  return text;
 }
 
 export function splitTimetable(text: string) {
@@ -394,11 +405,14 @@ export function attachTimetable(timetable: string, notices: Notice[], errors: st
   if (timetable) attachStops(timetable, notices, errors);
 }
 
-export function parseNotices(input: string) {
-  const notices: Notice[] = [];
-  const errors: string[] = [];
-  const text = normalizePost(input);
-  const { summary, timetable } = splitTimetable(text);
+type CancellationScope = "full" | "partial";
+
+function cancellationHeading(line: string): CancellationScope | undefined {
+  const kind = /^(full|partial) cancellations?\b/i.exec(line)?.[1].toLowerCase();
+  return kind === "full" || kind === "partial" ? kind : undefined;
+}
+
+export function noticeSections(summary: string) {
   // Bare numbers are headings only if a station pair follows, never a train pair like 22669/22670.
   const candidates = [...summary.matchAll(/^(?:(?:\d+[.)] *)?train *(?:(?:no|number)\b[.: ]*)?|\d+[.)] *|(?=\d{5} +(?:- *)?\p{L}.+ (?:-|to|→|->) ))(\d{5})\b *[:-]? *([^\n]*)$/gimu)];
   // A sentence can repeat the preceding train number before giving its journey date.
@@ -408,25 +422,69 @@ export function parseNotices(input: string) {
       !/\b(?:commenc(?:ing|es)|start(?:ing|s)) (?:its |the )?journey\b/i.test(section[2]);
   });
   const intro = summary.slice(0, sections[0]?.index);
-  const shared = sharedJourneyLine(intro);
-  if (!sections.length || sections.length > 15) {
-    return { notices, errors: ["Include 1–15 sections with a five-digit train number and route, e.g. Train No. 12345 – Origin – Destination."] };
+  let shared = sharedJourneyLine(intro);
+  // An explicit date above the list is evidence that headings immediately above
+  // later train entries introduce new groups. Ordinary per-train dates keep their scope.
+  const datesLeadGroups = shared !== undefined;
+  let cancellation = intro.trim().split("\n").map(cancellationHeading).filter(Boolean).at(-1);
+  if (!cancellation && /\bfollowing (?:[\w -]+ )?(?:trains?|train services|services)\b[^.\n]*\b(?:are|will (?:be|remain)) fully cancelled\b/i.test(intro)) {
+    cancellation = "full";
   }
-  if (/\b(?:restoration|withdrawal|restored|withdrawn|will now run|stands cancelled)\b/i.test(intro)) {
-    return { notices, errors: ["This appears to correct an earlier announcement. Check the original notice before publishing."] };
-  }
-  for (const [i, section] of sections.entries()) {
+  const entries = sections.map((section, i) => {
     const inline = /,\s*(?=(?:scheduled|due) to (?:depart|leave)\b)/i.exec(section[2]);
     const route = section[2].slice(0, inline?.index);
     const inlineDetails = inline ? section[2].slice(inline.index + inline[0].length) : "";
-    const body = inlineDetails + summary.slice(section.index + section[0].length, sections[i + 1]?.index);
+    const lines = (inlineDetails + summary.slice(section.index + section[0].length, sections[i + 1]?.index)).trim().split("\n");
+    const scope = { shared, cancellation };
+    // Read trailing headings as context for the next train, including a category
+    // heading next to its date. Leave date lines inside a train's own details.
+    const next: string[] = [];
+    if (sections[i + 1]) {
+      while (lines.length && (cancellationHeading(lines.at(-1)!) ||
+        (datesLeadGroups && sharedJourneyLine(lines.at(-1)!)))) {
+        next.unshift(lines.pop()!);
+      }
+    }
+    for (const heading of next) {
+      cancellation = cancellationHeading(heading) ?? cancellation;
+      shared = sharedJourneyLine(heading) ?? shared;
+    }
+    const body = lines.join("\n");
+    return {
+      number: section[1], route, body, source: section[0] + "\n" + body,
+      ...scope,
+    };
+  });
+  return { intro, entries };
+}
+
+export function parseNotices(input: string) {
+  const notices: Notice[] = [];
+  const errors: string[] = [];
+  const { summary, timetable } = splitTimetable(normalizePost(input));
+  const { intro, entries } = noticeSections(summary);
+  const trainLimitError = "Include 1–15 sections with a five-digit train number and route, e.g. Train No. 12345 – Origin – Destination.";
+  if (!entries.length || new Set(entries.map(entry => entry.number)).size > 15) {
+    return { notices, errors: [trainLimitError] };
+  }
+  if (/\b(?:restoration|withdrawal|restored|withdrawn|will now run|stands cancelled|not (?:be |remain )?(?:fully )?cancelled)\b/i.test(intro)) {
+    return { notices, errors: ["This appears to correct an earlier announcement. Check the original notice before publishing."] };
+  }
+
+  const seen = new Set<string>();
+  for (const { number, route, body, shared, cancellation } of entries) {
     try {
       if (/read more/i.test(body)) throw new Error("Expand Read more and paste the complete notice.");
-      notices.push(parseSection(section[1], route, body, intro, shared));
+      const notice = parseSection(number, route, body, intro, shared, cancellation);
+      const key = JSON.stringify(notice);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      notices.push(notice);
     } catch (error) {
-      errors.push(section[1] + " · " + (error instanceof Error ? error.message : "Check this section."));
+      errors.push(number + " · " + (error instanceof Error ? error.message : "Check this section."));
     }
   }
+  if (notices.length > 15) return { notices: [], errors: [trainLimitError] };
   attachTimetable(timetable, notices, errors);
-  return { notices, errors };
+  return { notices, errors: [...new Set(errors)] };
 }

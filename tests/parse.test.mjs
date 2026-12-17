@@ -289,3 +289,43 @@ test("an ordinary shared journey date does not create an ongoing update", () => 
   assert.deepEqual(notices.map(n => n.effectiveFrom), [undefined, undefined]);
   assert.deepEqual(notices.map(n => n.dates), [["2026-12-18"], ["2026-12-18"]]);
 });
+
+const groupedCancellation = readFileSync(new URL("./fixtures/grouped-cancellations.txt", import.meta.url), "utf8");
+const groupedNumbers = [
+  ["16237", "16249"],
+  ["16305", "16326", "16325", "16238", "20634", "20633", "16250", "26659", "26660"],
+  ["16308"],
+];
+
+test("forward date headings assign all twelve cancellation notices even after a duplicate paste", () => {
+  const repeated = (groupedCancellation + "\n" + groupedCancellation)
+    .replaceAll("*", "\\*").replaceAll("\n", "\\\r\n");
+  for (const post of [groupedCancellation, repeated]) {
+    const { notices, errors } = parseNotices(post);
+    assert.deepEqual(errors, []);
+    assert.equal(notices.length, 12);
+    for (const [i, numbers] of groupedNumbers.entries()) {
+      const date = "2027-01-" + (23 + i);
+      assert.deepEqual(notices.filter(n => n.dates[0] === date).map(n => n.number), numbers);
+    }
+    assert.ok(notices.every(n => n.status === "Cancelled" && n.dates.length === 1 && !n.effectiveFrom));
+    assert.equal(notices.find(n => n.number === "20634").to, "Kasaragod");
+  }
+});
+
+test("a change in the date heading limits a bad date to its own group", () => {
+  const { notices, errors } = parseNotices(groupedCancellation.replace("24 January 2027", "31 February 2027"));
+  assert.deepEqual(notices.map(n => n.number), ["16237", "16249", "16308"]);
+  assert.equal(errors.length, 9);
+  assert.ok(errors.every(error => error.includes("Check the calendar date")));
+});
+
+test("a date can apply to the same train again and a partial group cannot inherit full cancellation", () => {
+  const mixed = "Full cancellation\nJourney date: 23 January 2027\n" +
+    "Train No. 16729 Madurai – Punalur Express\nJourney date: 24 January 2027\n" +
+    "Train No. 16729 Madurai – Punalur Express\nPartial cancellation\nJourney date: 25 January 2027\n" +
+    "Train No. 16730 Punalur – Madurai Express";
+  const { notices, errors } = parseNotices(mixed);
+  assert.deepEqual(notices.map(n => n.dates), [["2027-01-23"], ["2027-01-24"]]);
+  assert.match(errors[0], /16730 .*short-termination station/);
+});

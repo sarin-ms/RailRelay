@@ -130,3 +130,23 @@ test("a model quote can include the station after a complete delay duration", as
   const parsed = await parseWithFallback(input, model({ ...row, detail: "45 minutes near Ernakulam" }));
   assert.equal(parsed.notices[0]?.change, "+45 min");
 });
+
+test("fallback also receives the date scoped to each train group", async () => {
+  const bulletin = "The following services are being renumbered.\nJourney date: 21 December 2026\n" +
+    "Train No. 12625 Thiruvananthapuram Central – New Delhi Express\nThis service will carry number 12627.\n" +
+    "Journey date: 22 December 2026\n" +
+    "Train No. 12626 New Delhi – Thiruvananthapuram Central Express\nThis service will carry number 12628.";
+  const first = { ...row, kind: "other", detail: "This service will carry number 12627." };
+  const second = { ...first, number: "12626", from: row.to, to: row.from,
+    journey: "22 December 2026", detail: "This service will carry number 12628." };
+  function provider(secondRow) {
+    let calls = 0;
+    return { run: async () => ({ response: ++calls === 1 ? { trains: [first, secondRow] } : { approved: [0, 1] } }) };
+  }
+  const result = await parseWithFallback(bulletin, provider(second));
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.notices.map(n => [n.number, n.dates[0]]), [["12625", "2026-12-21"], ["12626", "2026-12-22"]]);
+  const wrong = await parseWithFallback(bulletin, provider({ ...second, journey: first.journey }));
+  assert.deepEqual(wrong.notices.map(n => n.number), ["12625"]);
+  assert.match(wrong.errors[0], /12626/);
+});

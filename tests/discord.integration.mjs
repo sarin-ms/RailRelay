@@ -272,6 +272,15 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   const oneDayCancellation = "Train No. 16729 Madurai - Punalur Express\nJourney date: 1 January 2027\nFully cancelled.";
   assert.match(await submit("123", modal(oneDayCancellation)), /1 published/);
 
+  const grouped = await readFile(new URL("./fixtures/grouped-cancellations.txt", import.meta.url), "utf8");
+  assert.match(await submit("124", modal(grouped + "\n" + grouped)), /^12 published/);
+  assert.match(await submit("125", modal(grouped)), /^0 published[\s\S]*Already published/);
+  for (const [number, date] of [["16237", "23"], ["16249", "23"], ["20634", "24"], ["26660", "24"], ["16308", "25"]]) {
+    const matches = await feed("q=" + number + "&status=Cancelled");
+    assert.equal(matches.length, 1);
+    assert.deepEqual(matches[0].dates, ["2027-01-" + date]);
+  }
+
   // Mix publication times, windows and disjoint dates across a page boundary.
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(new Date());
   const day = offset => new Date(Date.parse(today) + offset * 86400000).toISOString().slice(0, 10);
