@@ -221,3 +221,37 @@ test("a repeated train number inside a delay sentence stays with the route", () 
     assert.match(train.reason, /Foot Over Bridge/);
   }
 });
+
+const reschedule = readFileSync(new URL("./fixtures/inline-reschedule.txt", import.meta.url), "utf8");
+const christmas = readFileSync(new URL("./fixtures/christmas-special.txt", import.meta.url), "utf8");
+
+test("the bilingual reschedule uses the explicit date and the two departures", () => {
+  for (const input of [reschedule, reschedule.replaceAll("*", "\\*").replaceAll("\n", "\\\r\n")]) {
+    const { notices, errors } = parseNotices(input);
+    assert.deepEqual(errors, []);
+    assert.equal(notices.length, 1);
+    const [notice] = notices;
+    assert.equal(notice.number, "22656");
+    assert.equal(notice.from, "Hazrat Nizamuddin");
+    assert.equal(notice.to, "Ernakulam");
+    assert.deepEqual(notice.dates, ["2026-12-18"]);
+    assert.equal(notice.status, "Rescheduled");
+    assert.equal(notice.change, "05:00 → 10:00");
+    assert.equal(notice.impact, "Leaves 300 min later");
+    assert.match(notice.reason, /pairing train 22655/);
+  }
+  assert.equal(parseNotices(reschedule.replace("Delayed by 5 hours", "Delayed by 4 hours")).notices.length, 0);
+});
+
+test("Christmas specials keep separate journey dates, overnight stops and arrivals", () => {
+  const { notices, errors } = parseNotices(christmas);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(notices.map(n => [n.number, n.change, n.arrival, n.stops?.length]), [
+    ["06265", "15:45", "10:55 IST · the next day", 20],
+    ["06266", "14:15", "09:10 IST · the next day", 20],
+  ]);
+  assert.deepEqual(notices[0].dates, ["2026-12-21", "2026-12-28"]);
+  assert.deepEqual(notices[1].dates, ["2026-12-22", "2026-12-29"]);
+  assert.deepEqual(notices[0].stops[11].arrival, { time: "00:18", day: 2 });
+  assert.deepEqual(notices[1].stops.at(-1).arrival, { time: "09:10", day: 2 });
+});

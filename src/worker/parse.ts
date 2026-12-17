@@ -68,9 +68,15 @@ function parseDates(value: string): Pick<Notice, "dates" | "rangeEnd"> {
   return { dates: [...dates].sort() };
 }
 
+const statedDelay = /\b(?:delayed|regulated|delay|regulation)(?: en\s?route)?(?: (?:by|for|of)| *[:\-])? +(\d+) *(hours?|hrs?|minutes?|mins?)\b(?: (?:and )?(\d+) *(?:minutes?|mins?))?/i;
+
+function delayMinutes(match: RegExpMatchArray) {
+  return Number(match[1]) * (/^h/i.test(match[2]) ? 60 : 1) + Number(match[3] || 0);
+}
+
 const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
-function parseJourney(value: string): Pick<Notice, "dates" | "rangeEnd" | "tripCount"> {
+export function parseJourney(value: string): Pick<Notice, "dates" | "rangeEnd" | "tripCount"> {
   const count = value.match(/\s*\(\s*(\d+)\s+(?:trips?|services?)\s*\)\.?$/i);
   const tripCount = count ? Number(count[1]) : undefined;
   const schedule = value.slice(0, count?.index).trim();
@@ -143,8 +149,8 @@ function parseStops(lines: string[]): TimetableStop[] {
 }
 
 function attachStops(text: string, notices: Notice[], errors: string[]) {
-  const headings = [...text.matchAll(/^(?:train\s*(?:no[.:]?\s*)?)?(\d{5}) *- *\S[^\n]*$/gim)];
-  const timetableEnd = text.search(/^(?:coach composition|advance reservation)\b/im);
+  const headings = [...text.matchAll(/^(?:train *(?:(?:no|number)[.: ]*)?)?(\d{5})\b *[:.-]? *\p{L}[^\n]*$/gimu)];
+  const timetableEnd = text.search(/^(?:coach composition|advance reservation|railfans of kerala)\b/im);
   const end = timetableEnd < 0 ? text.length : timetableEnd;
   for (const [index, header] of headings.entries()) {
     if (header.index >= end) break;
@@ -198,6 +204,15 @@ function journeyFor(text: string) {
   if (!matches.length) {
     matches.push(...text.matchAll(/\b(?:commenc(?:ing|es)|start(?:ing|s)) (?:its |the )?journey(?: from [^,\n]{1,100}?)? on ([^.\n]*?\b20\d{2})(?=,? (?:will|is |shall)|[.]?$)/gim));
   }
+  if (!matches.length) {
+    const departure = text.match(/\b(?:scheduled|due) to (?:depart|leave)\b([^\n]*?)(?=\b(?:rescheduled|revised|postponed)\b)/i)?.[1];
+    if (departure) {
+      matches.push(...departure.matchAll(/\(([^()\n]*\b20\d{2}[^()\n]*)\)/g));
+      if (!matches.length) {
+        matches.push(...departure.matchAll(/\bon ([^\n]*?\b20\d{2})(?=,? (?:at|from|has|will)|[,.\s]*$)/gi));
+      }
+    }
+  }
   if (!matches.length) throw new Error("Add a journey date, e.g. Journey date: 16 January 2027.");
   if (matches.length > 1) throw new Error("Combine the journey dates on one line or split the notices.");
   return parseJourney(matches[0][1]);
@@ -215,7 +230,8 @@ function parseSection(number: string, route: string, text: string, reason?: stri
     : route.replace(/\s+-\s+/g, " – ");
   if (!from || !to || route.length > 150 || /https?:|@/.test(route)) throw new Error("Check the train name and stations.");
   const dates = journeyFor(text);
-  const localReason = text.match(/^reason *[:\-] *(?:due to )?(.{1,400})$/im)?.[1];
+  const localReason = text.match(/^reason *[:\-] *(?:due to )?(.{1,400})$/im)?.[1]
+    ?? text.match(/\bdue to ([^\n]{1,400})$/im)?.[1];
   const common = { number, from, to, name, ...dates, reason: localReason ?? reason };
   if (/\b(?:restored|withdrawn|stands cancelled|will now run|not (?:be |remain )?(?:delayed|cancelled|diverted|rescheduled))\b/i.test(text)) {
     throw new Error("Check this correction before publishing.");
@@ -234,18 +250,23 @@ function parseSection(number: string, route: string, text: string, reason?: stri
     return { ...common, status: "Rescheduled", change: "Station timings revised", impact, stationTimings };
   }
 
+  const inline = text.match(/\b(?:scheduled|due) to (?:depart|leave)\b([^\n]*?)\b(?:rescheduled|revised|postponed) (?:to (?:depart|leave)|departure)\b([^\n]*)/i);
   const scheduled = text.match(/^(?:scheduled|original|existing) (?:departure|dep\.?)(?: time)? *[:\-]? *(.+)$/im);
   const revised = text.match(/^(?:revised|new|rescheduled) (?:departure|dep\.?)(?: time)? *[:\-]? *(.+)$/im);
-  if (scheduled || revised) {
-    if (!scheduled || !revised) throw new Error("Include both scheduled and revised departures.");
-    const oldTime = clock(scheduled[1]);
-    const newTime = clock(revised[1]);
-    const minutes = newTime.minutes - oldTime.minutes;
-    const stated = text.match(/delayed by (\d+)\s*min/i);
-    if (minutes <= 0 || (stated && minutes !== Number(stated[1]))) {
+  if (scheduled || revised || inline) {
+    const oldDeparture = scheduled?.[1] ?? inline?.[1];
+    const newDeparture = revised?.[1] ?? inline?.[2];
+    if (!oldDeparture || !newDeparture) throw new Error("Include both scheduled and revised departures.");
+    const oldTime = clock(oldDeparture);
+    const newTime = clock(newDeparture);
+    const stated = text.match(statedDelay);
+    let minutes = newTime.minutes - oldTime.minutes;
+    const nextDay = /\bnext (?:day|morning)\b/i.test(newDeparture);
+    if (nextDay) minutes += 1440;
+    if (minutes <= 0 || minutes > 1440 || (stated && minutes !== delayMinutes(stated))) {
       throw new Error("Check the revised time, delay and departure day.");
     }
-    return { ...common, status: "Rescheduled", change: oldTime.time + " → " + newTime.time,
+    return { ...common, status: "Rescheduled", change: oldTime.time + " → " + newTime.time + (nextDay ? " next day" : ""),
       impact: "Leaves " + minutes + " min later" };
   }
   const via = text.match(/diverted (?:to run )?via\s+(.+)/i)?.[1]
@@ -260,9 +281,9 @@ function parseSection(number: string, route: string, text: string, reason?: stri
     return { ...common, status: "Diverted", change: "Route change",
       impact: "Via " + via.split(/\s+-\s+|,/)[0], via, skipped };
   }
-  const delay = text.match(/\b(?:delayed|regulated|delay|regulation)(?: en\s?route)?(?: (?:by|for|of)| *[:\-])? +(\d+) *(hours?|hrs?|minutes?|mins?)\b(?: (?:and )?(\d+) *(?:minutes?|mins?))?[.]? *$/im);
-  if (delay) {
-    const minutes = Number(delay[1]) * (/^h/i.test(delay[2]) ? 60 : 1) + Number(delay[3] || 0);
+  const delay = text.match(statedDelay);
+  if (delay && /^[.)! ]*(?:$|\n|[,;]|due to\b|because\b|on the same day\b)/i.test(text.slice(delay.index! + delay[0].length))) {
+    const minutes = delayMinutes(delay);
     if (!minutes || minutes > 1440) throw new Error("Check the planned delay.");
     return { ...common, status: "Delayed", change: "+" + minutes + " min", impact: "Planned delay en route" };
   }
@@ -273,7 +294,7 @@ function parseSection(number: string, route: string, text: string, reason?: stri
   if (/special/i.test(name) && departure) {
     const arrival = text.match(/^(?:arrival[ \t]*:[ \t]*|arrives[ \t]+)(.+?) at (\d.*)$/im);
     if (arrival) to = arrival[1];
-    const arrivalTime = arrival?.[2].match(/^(\d{1,2}[:.]\d{2}(?:\s*(?:am|pm))?)(?:\s+on\s+(.+?))?\.?$/i);
+    const arrivalTime = arrival?.[2].match(/^(\d{1,2}[:.]\d{2}(?:\s*(?:am|pm))?)(?:\s+(?:on\s+)?((?:the\s+)?next day|.+?))?\.?$/i);
     const arrivalLabel = arrivalTime
       ? clock(arrivalTime[1]).time + " IST" + (arrivalTime[2] ? " · " + arrivalTime[2] : "")
       : undefined;
@@ -329,10 +350,13 @@ export function parseNotices(input: string) {
     return { notices, errors: ["This appears to correct an earlier announcement. Check the original notice before publishing."] };
   }
   for (const [i, section] of sections.entries()) {
-    const body = summary.slice(section.index + section[0].length, sections[i + 1]?.index);
+    const inline = /,\s*(?=(?:scheduled|due) to (?:depart|leave)\b)/i.exec(section[2]);
+    const route = section[2].slice(0, inline?.index);
+    const inlineDetails = inline ? section[2].slice(inline.index + inline[0].length) : "";
+    const body = inlineDetails + summary.slice(section.index + section[0].length, sections[i + 1]?.index);
     try {
       if (/read more/i.test(body)) throw new Error("Expand Read more and paste the complete notice.");
-      notices.push(parseSection(section[1], section[2], body, reason));
+      notices.push(parseSection(section[1], route, body, reason));
     } catch (error) {
       errors.push(section[1] + " · " + (error instanceof Error ? error.message : "Check this section."));
     }
