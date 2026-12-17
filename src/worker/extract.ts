@@ -1,4 +1,4 @@
-import type { Notice } from "../shared/notice.ts";
+import { maxBulletinLength, maxNoticeCount, type Notice } from "../shared/notice.ts";
 import { attachTimetable, normalizeMalayalamDates, normalizePost, noticeSections, parseJourney, parseNotices, sharedJourneyLine, splitTimetable } from "./parse.ts";
 
 const instructions = [
@@ -24,24 +24,27 @@ const instructions = [
   "For other, detail is a short, complete quote stating the confirmed change. Copy a second supporting quote into secondary when needed. Use other for actionable changes outside the named categories, for example a change of train number, terminal station, days of operation, coach composition, or boarding arrangements.",
   "Use empty string for unused secondary.",
   "Skip incomplete, hypothetical, negated, conflicting or withdrawn notices.",
-  "Return one row for each listed train when the extract contains a confirmed change, even if only the introduction gives the date.",
+  "Return one row for every confirmed change affecting the trains listed in sections. If sections is empty, interpret the bulletin text directly. A section's sharedJourney supplies the date for that train's group.",
   "Example: if the shared heading is 'Effective from 7 January 2027' and the train text says 'Train No. 12345 Kochi - Chennai Express. This service will carry number 12346.', return number '12345', from 'Kochi', to 'Chennai', journey '7 January 2027', kind 'other', detail 'This service will carry number 12346.', secondary ''. The new number is part of the detail, not a second entry.",
+  "If sections is empty, include evidence, an exact excerpt containing just that train number, both route endpoints, the date, and change. If sections were provided, evidence may be empty.",
   "If unclear return {\"trains\":[]}.",
 ].join(" ");
 const kinds = ["delay", "cancel", "partial", "reschedule", "divert", "special", "stop", "other"];
+const trainsPerRequest = 10;
 const modelName = "@cf/openai/gpt-oss-20b";
 const reviewSchema = {
   type: "object", required: ["approved"], additionalProperties: false,
   properties: { approved: { type: "array", items: { type: "integer" } } },
 };
 const fields = ["number", "from", "to", "journey", "kind", "detail", "secondary"] as const;
-type Extraction = Record<typeof fields[number], string>;
+type Extraction = Record<typeof fields[number], string> & { evidence?: string };
+const modelFields = [...fields, "evidence"];
 const schema = {
   type: "object", required: ["trains"], additionalProperties: false,
   properties: {
     trains: { type: "array", items: {
-      type: "object", required: fields, additionalProperties: false,
-      properties: Object.fromEntries(fields.map(key => [key, key === "kind"
+      type: "object", required: modelFields, additionalProperties: false,
+      properties: Object.fromEntries(modelFields.map(key => [key, key === "kind"
         ? { type: "string", enum: kinds } : { type: "string" }])),
     } },
   },
@@ -208,9 +211,16 @@ function responseData(output: unknown): unknown {
   return typeof raw === "string" ? JSON.parse(raw) : raw;
 }
 
+function evidenceFromBulletin(text: string, row: Extraction): TrainEvidence | undefined {
+  const source = typeof row?.evidence === "string" ? row.evidence.trim() : "";
+  if (!source || source.length > 1200 || !text.includes(source)) return;
+  const numbers = [...new Set(source.match(/\b\d{5}\b/g))];
+  if (numbers.length === 1 && numbers[0] === row.number) return { source };
+}
+
 function extractRows(output: unknown): Extraction[] {
   const rows = responseData(output) as { trains?: Extraction[] } | null;
-  return Array.isArray(rows?.trains) && rows.trains.length <= 15 ? rows.trains : [];
+  return Array.isArray(rows?.trains) && rows.trains.length <= maxNoticeCount ? rows.trains : [];
 }
 
 interface ServiceChangeCandidate extends TrainEvidence {
@@ -246,41 +256,58 @@ async function reviewServiceChanges(
 
 export async function parseWithFallback(input: string, ai?: Pick<Ai, "run">) {
   const result = parseNotices(input);
-  if (!ai || !result.errors.length || input.length > 12000) return result;
+  if (!ai || !input.trim() || input.length > maxBulletinLength) return result;
   const { summary, timetable } = splitTimetable(normalizePost(input));
   const text = summary.replace(/^(?:advance reservation|booking opens|railfans of kerala)\b[^\n]*(?:\n|$)/gim, "");
-  if (sensitive.test(text) || !/\b20\d{2}\b/.test(text)) return result;
+  if (sensitive.test(text)) return result;
   const { intro, sections } = summarySections(text);
+  const numbers = [...sections.keys()];
+  if (ambiguous.test(intro) || numbers.length > maxNoticeCount ||
+      result.errors.some(error => error.startsWith("This bulletin contains more than "))) return result;
+  const groups: string[][] = [];
+  for (let i = 0; i < numbers.length; i += trainsPerRequest) groups.push(numbers.slice(i, i + trainsPerRequest));
+  if (!groups.length) groups.push([]);
+  const inferredCount = Math.min(trainsPerRequest, new Set(text.match(/\b\d{5}\b/g)).size);
   const known = new Set(result.notices.map(item => item.number));
-  const pending = [...sections.keys()].filter(number => !known.has(number));
-  if (!pending.length || result.notices.length + pending.length > 15) return result;
-  if (ambiguous.test(intro) ||
-      (pending.length === 1 && sections.get(pending[0])?.every(({ source }) => ambiguous.test(source)))) return result;
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("AI timeout")), 20000);
   });
   try {
-    const response = await Promise.race([
+    const responses = await Promise.allSettled(groups.map(group => Promise.race([
       ai.run(modelName, {
         messages: [
           { role: "system", content: instructions },
           { role: "user", content: JSON.stringify({
             sharedIntro: intro,
             sharedJourney: sharedJourneyLine(intro),
-            sections: pending.map(number => ({ number, text: sections.get(number) })),
+            sections: group.map(number => ({ number, text: sections.get(number) })),
+            bulletin: group.length ? undefined : text,
           }) },
         ],
-        reasoning_effort: "low", temperature: 0, max_tokens: Math.min(5000, 1400 + pending.length * 240),
+        reasoning_effort: "low", temperature: 0, max_tokens: 1400 + Math.max(1, group.length || inferredCount) * 380,
         response_format: { type: "json_schema", json_schema: { name: "notice_extraction", schema, strict: true } },
       }),
       deadline,
-    ]);
-    const rows = extractRows(response);
+    ]).then(extractRows)));
+    if (responses.every(response => response.status === "rejected") && !result.notices.length) {
+      return { ...result, errors: [...result.errors, "AI processing was unavailable. You can retry the bulletin."] };
+    }
+    const rows = responses.flatMap((response, index) =>
+      response.status === "fulfilled"
+        ? response.value.filter(row => groups[index].length === 0 || groups[index].includes(row?.number))
+        : []);
     const recovered: Notice[] = [];
     const generic: ServiceChangeCandidate[] = [];
-    for (const number of pending) {
+    if (!numbers.length) {
+      for (const row of rows) {
+        const evidence = evidenceFromBulletin(text, row);
+        if (evidence) sections.set(row.number, [...sections.get(row.number) ?? [], evidence]);
+      }
+    }
+    const pending = [...sections.keys()].filter(number => !known.has(number));
+    for (const number of sections.keys()) {
       const matches = rows.filter(row => row?.number === number);
       if (matches.length !== 1) continue;
       const blocked = result.errors.some(message =>
@@ -293,13 +320,22 @@ export async function parseWithFallback(input: string, ai?: Pick<Ai, "run">) {
       });
       if (verified?.length !== 1) continue;
       const candidate = verified[0];
-      if (candidate.notice.status === "Service change") generic.push(candidate);
+      if (known.has(number)) {
+        // Keep the structured parser's verified dates and change. Fill in an
+        // arrival the model found only when the rest of the notice agrees.
+        const { notice } = candidate;
+        const original = result.notices.find(item => item.number === number && item.status === notice.status &&
+          item.change === notice.change && item.from.toLowerCase() === notice.from.toLowerCase() &&
+          item.to.toLowerCase() === notice.to.toLowerCase() && JSON.stringify(item.dates) === JSON.stringify(notice.dates) &&
+          item.effectiveFrom === notice.effectiveFrom && item.rangeEnd === notice.rangeEnd);
+        if (original && !original.arrival && notice.arrival) original.arrival = notice.arrival;
+      } else if (candidate.notice.status === "Service change") generic.push(candidate);
       else recovered.push(candidate.notice);
     }
     recovered.push(...await reviewServiceChanges(ai, intro, generic, deadline));
-    if (!recovered.length) return result;
+    if (!recovered.length || recovered.length + result.notices.length > maxNoticeCount) return result;
     const found = new Set(recovered.map(n => n.number));
-    const errors = result.errors.filter(message => !found.has(message.slice(0, 5)) && !message.startsWith("Include 1–15"));
+    const errors = result.errors.filter(message => !found.has(message.slice(0, 5)) && !message.startsWith("Include a five-digit train number"));
     for (const number of pending) {
       if (!found.has(number) && !errors.some(message => message.startsWith(number))) {
         errors.push(number + " · Check the route, journey dates and change before retrying.");

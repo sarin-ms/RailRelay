@@ -1,3 +1,4 @@
+import { maxBulletinLength } from "../shared/notice.ts";
 import { logChanges, type NoticeEvent } from "./log.ts";
 import { publish, withdraw } from "./publish.ts";
 
@@ -71,7 +72,7 @@ async function processAction(input: Interaction, env: Env, origin: string, event
     return publish(db, input.id, field("notice"), field("source"), origin, events, env.AI);
   }
   const file = data.resolved?.attachments?.[option("file")];
-  if (!file || file.size > 32768 || !file.filename.toLowerCase().endsWith(".txt")) {
+  if (!file || file.size > maxBulletinLength || !file.filename.toLowerCase().endsWith(".txt")) {
     return "Please use a UTF-8 .txt file of up to 32 KB.";
   }
   const url = new URL(file.url);
@@ -79,7 +80,7 @@ async function processAction(input: Interaction, env: Env, origin: string, event
   const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10000) });
   if (!response.ok) return "Couldn’t read that attachment. Please reattach it.";
   const text = await response.text();
-  if (text.length > 32768) return "Split this notice into smaller files.";
+  if (text.length > maxBulletinLength) return "Split this notice into smaller files.";
   return publish(db, input.id, text, option("source"), origin, events, env.AI);
 }
 

@@ -49,7 +49,7 @@ export function termsPage(template: Response) {
         It has no affiliation with Indian Railways, Southern Railway, CRIS or IRCTC.
         We don’t sell tickets, manage reservations or issue refunds.</p></section>
       <section><h2>Before you travel</h2><p>We collect and automatically interpret notices from contributors.
-        When a format is unfamiliar, Cloudflare Workers AI may process the submitted bulletin to extract journey details.
+        Cloudflare Workers AI may process submitted bulletins to extract journey details.
         Posts may be incomplete, delayed or corrected later. “No new updates” means RailRelay has no matching notice.
         A train could still be delayed, diverted or cancelled. Confirm your journey with
         <a href="https://enquiry.indianrail.gov.in/ntes/">NTES</a> or station staff before travelling.</p>

@@ -1,4 +1,4 @@
-import type { Notice, StationTimingChange, TimetableStop } from "../shared/notice.ts";
+import { maxNoticeCount, type Notice, type StationTimingChange, type TimetableStop } from "../shared/notice.ts";
 
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const monthPattern = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/gi;
@@ -463,8 +463,11 @@ export function parseNotices(input: string) {
   const errors: string[] = [];
   const { summary, timetable } = splitTimetable(normalizePost(input));
   const { intro, entries } = noticeSections(summary);
-  const trainLimitError = "Include 1–15 sections with a five-digit train number and route, e.g. Train No. 12345 – Origin – Destination.";
-  if (!entries.length || new Set(entries.map(entry => entry.number)).size > 15) {
+  const trainLimitError = "This bulletin contains more than " + maxNoticeCount + " train notices. Split it into smaller bulletins.";
+  if (!entries.length) {
+    return { notices, errors: ["Include a five-digit train number and route, e.g. Train No. 12345 – Origin – Destination."] };
+  }
+  if (new Set(entries.map(entry => entry.number)).size > maxNoticeCount) {
     return { notices, errors: [trainLimitError] };
   }
   if (/\b(?:restoration|withdrawal|restored|withdrawn|will now run|stands cancelled|not (?:be |remain )?(?:fully )?cancelled)\b/i.test(intro)) {
@@ -484,7 +487,7 @@ export function parseNotices(input: string) {
       errors.push(number + " · " + (error instanceof Error ? error.message : "Check this section."));
     }
   }
-  if (notices.length > 15) return { notices: [], errors: [trainLimitError] };
+  if (notices.length > maxNoticeCount) return { notices: [], errors: [trainLimitError] };
   attachTimetable(timetable, notices, errors);
   return { notices, errors: [...new Set(errors)] };
 }

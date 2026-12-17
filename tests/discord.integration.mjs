@@ -140,7 +140,7 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   const denied = await (await send({ ...event, guild_id: "other" })).json();
   assert.equal(denied.type, 4);
   assert.equal(denied.data.flags, 64);
-  assert.match(await submit("107", modal("Unexpected notice layout")), /Include 1–15 sections/);
+  assert.match(await submit("107", modal("Unexpected notice layout")), /Include a five-digit train number/);
   assert.match(await submit("101", modal(text)), /1 published/);
   assert.equal(followupAttempts, 0);
   assert.equal((await feed("date=2027-01-06&q=12218"))[0].change, "+30 min");
@@ -280,6 +280,17 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
     assert.equal(matches.length, 1);
     assert.deepEqual(matches[0].dates, ["2027-01-" + date]);
   }
+
+  const passenger = await readFile(new URL("./fixtures/passenger-cancellations.txt", import.meta.url), "utf8");
+  assert.match(await submit("126", modal(passenger)), /^16 published/);
+  assert.match(await submit("127", modal(passenger)), /^0 published[\s\S]*Already published/);
+  const publishedPassenger = await db.prepare(
+    "SELECT train, first_date FROM notices WHERE id GLOB '126-*' ORDER BY first_date, train",
+  ).all();
+  assert.equal(publishedPassenger.results.filter(n => n.first_date === "2027-01-24").length, 15);
+  assert.deepEqual(publishedPassenger.results.filter(n => n.first_date === "2027-01-25"), [{ train: "66325", first_date: "2027-01-25" }]);
+  assert.equal((await feed("q=66325&date=2027-01-24")).length, 0);
+  assert.equal((await feed("q=66325&date=2027-01-25"))[0].status, "Cancelled");
 
   // Mix publication times, windows and disjoint dates across a page boundary.
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(new Date());

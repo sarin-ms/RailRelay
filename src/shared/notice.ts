@@ -1,3 +1,6 @@
+export const maxNoticeCount = 50;
+export const maxBulletinLength = 32768;
+
 export const statuses = ["Rescheduled", "Delayed", "Diverted", "Cancelled", "Special", "Stop added", "Service change"] as const;
 export type Status = typeof statuses[number];
 

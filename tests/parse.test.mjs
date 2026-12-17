@@ -329,3 +329,14 @@ test("a date can apply to the same train again and a partial group cannot inheri
   assert.deepEqual(notices.map(n => n.dates), [["2027-01-23"], ["2027-01-24"]]);
   assert.match(errors[0], /16730 .*short-termination station/);
 });
+
+test("the sixteen passenger cancellations stay in their two dated groups", () => {
+  const original = readFileSync(new URL("./fixtures/passenger-cancellations.txt", import.meta.url), "utf8");
+  const pasted = original.replaceAll("*", "\\*").replaceAll("\n", "\\\r\n");
+  const { notices, errors } = parseNotices(pasted);
+  assert.deepEqual(errors, []);
+  assert.equal(notices.length, 16);
+  assert.equal(notices.filter(n => n.dates[0] === "2027-01-24").length, 15);
+  assert.deepEqual(notices.filter(n => n.dates[0] === "2027-01-25").map(n => n.number), ["66325"]);
+  assert.ok(notices.every(n => n.status === "Cancelled"));
+});

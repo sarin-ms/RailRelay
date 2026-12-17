@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { parseWithFallback } from "../src/worker/extract.ts";
 
 const input = "Notice for 12625 from Thiruvananthapuram Central to New Delhi. Passengers starting on 21 December 2026 should expect a delay of 45 minutes near Ernakulam due to maintenance.";
@@ -26,7 +27,7 @@ test("reject substituted fields, partial numbers, invalid dates and conflicting 
   assert.equal((await parseWithFallback(input, model(row, row))).notices.length, 0);
 });
 
-test("usual notices, corrections and missing dates don't use inference", async () => {
+test("AI reads ordinary submissions and missing-date text but skips sensitive input", async () => {
   let calls = 0;
   const ai = { run: async () => { calls++; return {}; } };
   const plain = "Train No. 12345 Kochi – Patna Express\nJourney dates: 20 December 2026\nDelayed by 40 minutes.";
@@ -35,7 +36,7 @@ test("usual notices, corrections and missing dates don't use inference", async (
     "PNR 1234567890 " + input, input.replace("should expect", "should not expect")]) {
     assert.equal((await parseWithFallback(text, ai)).notices.length, 0);
   }
-  assert.equal(calls, 0);
+  assert.equal(calls, 5);
 });
 
 test("preserve valid sections and original errors on model failure", async () => {
@@ -149,4 +150,34 @@ test("fallback also receives the date scoped to each train group", async () => {
   const wrong = await parseWithFallback(bulletin, provider({ ...second, journey: first.journey }));
   assert.deepEqual(wrong.notices.map(n => n.number), ["12625"]);
   assert.match(wrong.errors[0], /12626/);
+});
+
+test("a local format survives unavailable AI across multiple analysis batches", async () => {
+  const grouped = readFileSync(new URL("./fixtures/passenger-cancellations.txt", import.meta.url), "utf8");
+  const calls = [];
+  const ai = { run: async (_model, body) => {
+    const input = JSON.parse(body.messages[1].content);
+    calls.push(input.sections.length);
+    throw new Error("Free AI quota reached");
+  } };
+  const result = await parseWithFallback(grouped, ai);
+  assert.deepEqual(calls, [10, 6]);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.notices.length, 16);
+  assert.deepEqual(result.notices.find(n => n.number === "66325").dates, ["2027-01-25"]);
+});
+
+test("the model can ground multiple changes in messages without train headings", async () => {
+  const one = "Usual travel from Thiruvananthapuram Central to New Delhi via 12625 is delayed by 45 minutes on 21 December 2026.";
+  const two = "Passengers booked from New Delhi to Thiruvananthapuram Central via 12626 on 22 December 2026 face a delay of 30 minutes.";
+  const bulletin = one + " " + two;
+  const results = await parseWithFallback(bulletin, model(
+    { ...row, evidence: one },
+    { ...row, number: "12626", from: row.to, to: row.from, journey: "22 December 2026", detail: "30 minutes", evidence: two },
+  ));
+  assert.deepEqual(results.notices.map(n => [n.number, n.dates[0], n.change]), [
+    ["12625", "2026-12-21", "+45 min"], ["12626", "2026-12-22", "+30 min"],
+  ]);
+  const invented = await parseWithFallback(bulletin, model({ ...row, evidence: one.replace("45", "75"), detail: "75 minutes" }));
+  assert.equal(invented.notices.length, 0);
 });
