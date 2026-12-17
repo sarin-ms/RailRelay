@@ -18,6 +18,7 @@ const icons: Record<string, IconNode> = {
 };
 const statusIcons: Record<Status, IconNode> = {
   Rescheduled: CalendarClock, Delayed: Clock3, Diverted: Route, Cancelled: CircleX, Special: Ticket,
+  "Stop added": MapPin, "Service change": Info,
 };
 
 function icon(node: IconNode) {
@@ -46,6 +47,7 @@ const card = document.querySelector<HTMLTemplateElement>("#card")!;
 function cardDate(item: PublishedNotice, today: string) {
   if (!item.journeyDate || !today) return journeys(item);
   const past = item.journeyDate < today;
+  if (item.effectiveFrom) return journeys(item);
   if (item.rangeEnd) {
     const prefix = past ? "Past · " : item.dates[0] <= today ? "Active · " : "";
     return prefix + journeys(item);
@@ -97,7 +99,7 @@ function showNotice(item: PublishedNotice) {
   }
   field("Route", item.from + " → " + item.to);
   field(item.status, item.change + " · " + item.impact);
-  field(item.rangeEnd ? "Journey window" : "Journey start dates", journeys(item, true));
+  field(item.effectiveFrom ? "Effective date" : item.rangeEnd ? "Journey window" : "Journey start dates", journeys(item, true));
   field("Arrival", item.arrival);
   field("Reason", item.reason);
   field("Via", item.via);
@@ -125,6 +127,7 @@ function showNotice(item: PublishedNotice) {
   field("Terminates at", item.terminatesAt);
   body.append(info);
   if (item.stationTimings?.length) body.insertAdjacentHTML("beforeend", renderStationTimings(item.stationTimings));
+  if (item.addedStops?.length) body.insertAdjacentHTML("beforeend", renderTimetable(item.addedStops, true));
   if (item.stops?.length) body.insertAdjacentHTML("beforeend", renderTimetable(item.stops));
   body.append(source, copy);
   modal.showModal();

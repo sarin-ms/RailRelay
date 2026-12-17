@@ -259,6 +259,19 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   const christmasHtml = await (await runtime.dispatchFetch(origin + "/notices/120-0")).text();
   assert.match(christmasHtml, /Podanur Jn<\/th><td>00:18<small>Day 2/);
 
+  const addedStops = await readFile(new URL("./fixtures/added-stops.txt", import.meta.url), "utf8");
+  assert.match(await submit("121", modal(addedStops)), /2 published/);
+  assert.match(await submit("122", modal(addedStops)), /Already published/);
+  assert.equal((await feed("q=North%20Panakudi&date=2026-12-17")).length, 0);
+  const afterDecember = await feed("q=North%20Panakudi&date=2027-01-12");
+  assert.deepEqual(afterDecember.map(n => n.number).sort(), ["16729", "16730"]);
+  assert.ok(afterDecember.every(n => n.journeyDate === "2027-01-12" && n.effectiveFrom));
+  const north = await (await runtime.dispatchFetch(origin + "/notices/121-0")).text();
+  assert.match(north, /From 18 Dec 2026/);
+  assert.match(north, /North Panakudi<\/th><td>02:34<\/td><td>02:35/);
+  const oneDayCancellation = "Train No. 16729 Madurai - Punalur Express\nJourney date: 1 January 2027\nFully cancelled.";
+  assert.match(await submit("123", modal(oneDayCancellation)), /1 published/);
+
   // Mix publication times, windows and disjoint dates across a page boundary.
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(new Date());
   const day = offset => new Date(Date.parse(today) + offset * 86400000).toISOString().slice(0, 10);

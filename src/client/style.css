@@ -181,7 +181,8 @@ h2 { font-size: clamp(24px, 5.5vw, 36px); line-height: 1.1; letter-spacing: -.06
 [data-status="Rescheduled"] { --color: #d5c0ff }
 [data-status="Cancelled"] { --color: #ffaca4 }
 [data-status="Diverted"] { --color: #afe0ff }
-[data-status="Special"] { --color: #abefc5 }
+[data-status="Special"], [data-status="Stop added"] { --color: #abefc5 }
+[data-status="Service change"] { --color: #e5daf7 }
 .notice {
   position: relative;
   min-width: 0;

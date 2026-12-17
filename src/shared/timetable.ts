@@ -10,12 +10,15 @@ function timeCell(value?: StopTime) {
   return escapeHtml(value.time) + (value.day > 1 ? "<small>Day " + value.day + "</small>" : "");
 }
 
-export function renderTimetable(stops: TimetableStop[]) {
+export function renderTimetable(stops: TimetableStop[], added = false) {
+  const id = added ? "added-stops-title" : "timetable-title";
+  const title = added ? "Additional stops" : "Stops and timings";
+  const timingNote = added ? "Times in IST." : "Times in IST. Day 1 is the journey start date.";
   const rows = stops.map(stop => "<tr><th scope=\"row\">" + escapeHtml(stop.station) +
     "</th><td>" + timeCell(stop.arrival) + "</td><td>" + timeCell(stop.departure) + "</td></tr>").join("");
-  return '<section class="timetable" aria-labelledby="timetable-title">' +
-    '<h3 id="timetable-title">Stops and timings</h3><p>Times in IST. Day 1 is the journey start date.</p>' +
-    '<div class="table-wrap"><table aria-labelledby="timetable-title"><thead><tr><th scope="col">Station</th>' +
+  return '<section class="timetable" aria-labelledby="' + id + '">' +
+    '<h3 id="' + id + '">' + title + '</h3><p>' + timingNote + '</p>' +
+    '<div class="table-wrap"><table aria-labelledby="' + id + '"><thead><tr><th scope="col">Station</th>' +
     '<th scope="col">Arrival</th><th scope="col">Departure</th></tr></thead><tbody>' + rows +
     '</tbody></table></div></section>';
 }

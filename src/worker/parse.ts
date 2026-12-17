@@ -89,14 +89,22 @@ function delayMinutes(match: RegExpMatchArray) {
 
 const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
-export function parseJourney(value: string): Pick<Notice, "dates" | "rangeEnd" | "tripCount"> {
+type Journey = Pick<Notice, "dates" | "rangeEnd" | "tripCount" | "effectiveFrom">;
+
+export function parseJourney(value: string): Journey {
+  const effective = /^(?:effective from|with effect from|w\.?e\.?f\.?)\b[.: ]*/i;
+  const ongoing = /(?:\s+onwards?|\s+until further notice)\.?$/i;
+  const open = effective.test(value) || ongoing.test(value);
+  value = value.replace(effective, "").replace(ongoing, "").trim();
   const count = value.match(/\s*\(\s*(\d+)\s+(?:trips?|services?)\s*\)\.?$/i);
   const tripCount = count ? Number(count[1]) : undefined;
   const schedule = value.slice(0, count?.index).trim();
   const weekly = schedule.match(/^every (\w+) from (.+)$/i);
   if (!weekly) {
     const result = parseDates(schedule);
-    if (tripCount === undefined) return result;
+    if (tripCount === undefined) {
+      return open && !result.rangeEnd && result.dates.length === 1 ? { ...result, effectiveFrom: true } : result;
+    }
     // A count alone doesn't establish which days the train operates.
     const days = result.rangeEnd
       ? (Date.parse(result.rangeEnd) - Date.parse(result.dates[0])) / 86400000 + 1
@@ -208,9 +216,19 @@ function parseStationTimings(text: string): StationTimingChange[] {
   });
 }
 
-function journeyFor(text: string) {
-  const labels = /^(?:dates? of journey|journey (?:start dates?|dates?|commencing(?: dates?)?|starting)|operating (?:dates?|days?)|effective (?:dates?|from)|jco|doj|dates?)\b *[:\-]? *(?:\n)?(.+)$/gim;
-  const matches = [...text.matchAll(labels)];
+const effectiveLine = /^((?:effective from|with effect from|w\.?e\.?f\.?)\b[.: ]*(?:\n)?\d[^\n]*|(?:effective from|with effect from|w\.?e\.?f\.?)\b[.: ]*(?:\n)?[A-Za-z]{3,9} +\d[^\n]*)$/gim;
+
+export function sharedJourneyLine(intro: string) {
+  const effective = [...intro.matchAll(effectiveLine)].map(match => match[1]);
+  const dated = [...intro.matchAll(/^(?:dates? of journey|journey (?:start )?dates?|operating days?)\b *[:\-]? *(?:\n)?(.+)$/gim)]
+    .map(match => match[1]);
+  const values = [...effective, ...dated];
+  return values.length === 1 ? values[0] : undefined;
+}
+
+function journeyFor(text: string, shared?: string) {
+  const labels = /^(?:dates? of journey|journey (?:start dates?|dates?|commencing(?: dates?)?|starting)|operating (?:dates?|days?)|effective dates?|jco|doj|dates?)\b *[:\-]? *(?:\n)?(.+)$/gim;
+  const matches = [...text.matchAll(labels), ...text.matchAll(effectiveLine)];
   if (!matches.length) {
     matches.push(...text.matchAll(/^(?:from|on)\b *:? *((?:[a-z]+ +)?\d{1,4}(?:st|nd|rd|th)?\b.+)$/gim));
   }
@@ -226,12 +244,27 @@ function journeyFor(text: string) {
       }
     }
   }
+  if (!matches.length && shared) return parseJourney(shared.replace(/\n/g, " "));
   if (!matches.length) throw new Error("Add a journey date, e.g. Journey date: 16 January 2027.");
   if (matches.length > 1) throw new Error("Combine the journey dates on one line or split the notices.");
-  return parseJourney(matches[0][1]);
+  return parseJourney(matches[0][1].replace(/\n/g, " "));
 }
 
-function parseSection(number: string, route: string, text: string, reason?: string): Notice {
+const addedStopNotice = /\b(?:(?:additional|extra|new)(?: [\w-]+){0,3} (?:stoppages?|stops?|halts?)|(?:stoppage|stop|halt) (?:is|will be|has been) added)\b/i;
+
+function parseAddedStops(text: string) {
+  const stamp = String.raw`\d{1,2}[:.]\d{2}(?: *(?:am|pm))?`;
+  const row = new RegExp("^([^:\\n]{2,80}) *[:–-] *(?:arr(?:ival)?[.: ]*)?(" + stamp +
+    ") *(?:-|/|to|,|;) *(?:dep(?:arture)?[.: ]*)?(" + stamp + ")[. ]*$", "gimu");
+  return [...text.matchAll(row)].map(([, station, arrival, departure]): TimetableStop => {
+    const a = clock(arrival);
+    const d = clock(departure);
+    // Both times describe the same stop. Crossing midnight does not tell us its journey day.
+    return { station: station.trim(), arrival: { time: a.time, day: 1 }, departure: { time: d.time, day: 1 } };
+  });
+}
+
+function parseSection(number: string, route: string, text: string, intro: string, shared?: string): Notice {
   route = route.replace(/\s+(?:to|→|->)\s+/i, " - ");
   const header = route.split(/\s+-\s+/);
   if (header.length !== 2) throw new Error("Separate the origin and destination with a dash.");
@@ -242,7 +275,8 @@ function parseSection(number: string, route: string, text: string, reason?: stri
     ? service[0].trim()
     : route.replace(/\s+-\s+/g, " – ");
   if (!from || !to || route.length > 150 || /https?:|@/.test(route)) throw new Error("Check the train name and stations.");
-  const dates = journeyFor(text);
+  const dates = journeyFor(text, shared);
+  const reason = intro.match(/^due to ([^,\n]{1,200})/im)?.[1];
   const localReason = text.match(/^reason *[:\-] *(?:due to )?(.{1,400})$/im)?.[1]
     ?? text.match(/\bdue to ([^\n]{1,400})$/im)?.[1];
   const common = { number, from, to, name, ...dates, reason: localReason ?? reason };
@@ -255,6 +289,14 @@ function parseSection(number: string, route: string, text: string, reason?: stri
     if (!segment || !terminatesAt) throw new Error("Include the short-termination station and the cancelled stretch.");
     return { ...common, status: "Cancelled", change: "Partial cancellation",
       impact: segment[1] + " → " + segment[2] + " cancelled", terminatesAt };
+  }
+
+  if (addedStopNotice.test(text) || addedStopNotice.test(intro)) {
+    const addedStops = parseAddedStops(text);
+    if (addedStops.length) {
+      return { ...common, status: "Stop added", change: "Additional stop", addedStops,
+        impact: addedStops.map(stop => stop.station).join(", ") };
+    }
   }
 
   const stationTimings = parseStationTimings(text);
@@ -366,7 +408,7 @@ export function parseNotices(input: string) {
       !/\b(?:commenc(?:ing|es)|start(?:ing|s)) (?:its |the )?journey\b/i.test(section[2]);
   });
   const intro = summary.slice(0, sections[0]?.index);
-  const reason = intro.match(/^due to ([^,\n]{1,200})/im)?.[1];
+  const shared = sharedJourneyLine(intro);
   if (!sections.length || sections.length > 15) {
     return { notices, errors: ["Include 1–15 sections with a five-digit train number and route, e.g. Train No. 12345 – Origin – Destination."] };
   }
@@ -380,7 +422,7 @@ export function parseNotices(input: string) {
     const body = inlineDetails + summary.slice(section.index + section[0].length, sections[i + 1]?.index);
     try {
       if (/read more/i.test(body)) throw new Error("Expand Read more and paste the complete notice.");
-      notices.push(parseSection(section[1], route, body, reason));
+      notices.push(parseSection(section[1], route, body, intro, shared));
     } catch (error) {
       errors.push(section[1] + " · " + (error instanceof Error ? error.message : "Check this section."));
     }

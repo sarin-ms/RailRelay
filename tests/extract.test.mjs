@@ -101,3 +101,32 @@ test("AI can recover an unfamiliar special and keep the original overnight timet
   assert.deepEqual(parsed.errors, []);
   assert.deepEqual(parsed.notices[0].stops.at(-1).arrival, { day: 2, time: "07:15" });
 });
+
+test("unfamiliar changes can publish grounded excerpts after independent confirmation", async () => {
+  const text = "A service renumbering takes effect for both trains.\nEffective from 7 January 2027\n" +
+    "Train No. 16200 Mysuru – Mangaluru Express\nThis service will carry number 16202.\n" +
+    "Train No. 16201 Mangaluru – Mysuru Express\nThis service will carry number 16203.";
+  const first = { number: "16200", from: "Mysuru", to: "Mangaluru", journey: "7 January 2027",
+    kind: "other", detail: "This service will carry number 16202.", secondary: "" };
+  const second = { ...first, number: "16201", from: "Mangaluru", to: "Mysuru",
+    detail: "This service will carry number 16203." };
+  const withReview = (rows, approved) => {
+    let calls = 0;
+    return { run: async () => ({ response: ++calls === 1 ? { trains: rows } : { approved } }) };
+  };
+  const result = await parseWithFallback(text, withReview([first, second], [0, 1]));
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.notices.map(n => [n.number, n.impact, n.status, n.effectiveFrom]), [
+    ["16200", first.detail, "Service change", true],
+    ["16201", second.detail, "Service change", true],
+  ]);
+  assert.deepEqual((await parseWithFallback(text, withReview([first, second], [1]))).notices.map(n => n.number), ["16201"]);
+  assert.equal((await parseWithFallback(text, withReview([first, second], []))).notices.length, 0);
+  assert.equal((await parseWithFallback(text, withReview([{ ...first, detail: second.detail }], [0]))).notices.length, 0);
+  assert.equal((await parseWithFallback(text, withReview([{ ...first, journey: "9 January 2027" }], [0]))).notices.length, 0);
+});
+
+test("a model quote can include the station after a complete delay duration", async () => {
+  const parsed = await parseWithFallback(input, model({ ...row, detail: "45 minutes near Ernakulam" }));
+  assert.equal(parsed.notices[0]?.change, "+45 min");
+});

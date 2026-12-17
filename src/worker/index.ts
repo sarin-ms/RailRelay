@@ -12,6 +12,7 @@ interface Row {
 }
 
 async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed> {
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(new Date());
   const terms = ["withdrawn IS NULL"];
   const values: string[] = [];
   const query = params.get("q")?.trim().slice(0, 100);
@@ -26,7 +27,8 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
   if (query) {
     terms.push(`(instr(lower(train || ' ' || json_extract(payload, '$.name') || ' ' ||
       json_extract(payload, '$.from') || ' ' || json_extract(payload, '$.to') || ' ' ||
-      coalesce(json_extract(payload, '$.via'), '') || ' ' || coalesce(json_extract(payload, '$.skipped'), '')),
+      coalesce(json_extract(payload, '$.via'), '') || ' ' || coalesce(json_extract(payload, '$.skipped'), '') || ' ' ||
+      coalesce(json_extract(payload, '$.change'), '') || ' ' || coalesce(json_extract(payload, '$.impact'), '')),
       lower(?)) > 0
       OR EXISTS (SELECT 1 FROM json_each(payload, '$.stops') AS stop
                  WHERE instr(lower(json_extract(stop.value, '$.station')), lower(?)) > 0)
@@ -35,10 +37,12 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
     values.push(query, query, query);
   }
   if (date) {
-    terms.push(`? BETWEEN first_date AND last_date AND
-      (json_extract(payload, '$.rangeEnd') IS NOT NULL OR
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { today, items: [], more: false };
+    terms.push(`? >= first_date AND
+      (json_extract(payload, '$.effectiveFrom') = 1 OR
+       (json_extract(payload, '$.rangeEnd') IS NOT NULL AND ? <= last_date) OR
        EXISTS (SELECT 1 FROM json_each(payload, '$.dates') WHERE value = ?))`);
-    values.push(date, date);
+    values.push(date, date, date);
   }
   if (status) {
     terms.push("status = ?");
@@ -46,20 +50,22 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
   }
   const offset = Math.max(0, Math.min(100000, Number.parseInt(params.get("offset") || "0", 10) || 0));
   // Sort before pagination. A list can skip days, while a window remains active throughout.
-  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(new Date());
   const { results } = await db.prepare(`
     WITH reference(day) AS (VALUES (?)), matches AS (
-      SELECT id, payload, published, source, last_date < day AS past,
+      SELECT id, payload, published, source,
+        last_date < day AND coalesce(json_extract(payload, '$.effectiveFrom'), 0) <> 1 AS past,
+        first_date < day AND coalesce(json_extract(payload, '$.effectiveFrom'), 0) = 1 AS established,
         CASE
-          WHEN last_date < day THEN last_date
           WHEN first_date >= day THEN first_date
+          WHEN json_extract(payload, '$.effectiveFrom') = 1 THEN day
+          WHEN last_date < day THEN last_date
           WHEN json_extract(payload, '$.rangeEnd') IS NOT NULL THEN day
           ELSE (SELECT min(value) FROM json_each(payload, '$.dates') WHERE value >= day)
         END AS journeyDate
       FROM notices, reference WHERE ${terms.join(" AND ")}
     )
     SELECT id, payload, published, source, journeyDate FROM matches
-    ORDER BY past, CASE WHEN NOT past THEN journeyDate END ASC, journeyDate DESC,
+    ORDER BY past, established, CASE WHEN NOT past THEN journeyDate END ASC, journeyDate DESC,
              published DESC, id DESC LIMIT 13 OFFSET ?
   `).bind(date || today, ...values, offset).all<Row>();
 

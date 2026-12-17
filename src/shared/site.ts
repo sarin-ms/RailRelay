@@ -11,6 +11,7 @@ export function dateLabel(value: string, full = false) {
 
 export function journeys(notice: Notice, full = false) {
   const first = dateLabel(notice.dates[0], full);
+  if (notice.effectiveFrom) return "From " + dateLabel(notice.dates[0], true);
   if (notice.rangeEnd) {
     const crossYear = notice.dates[0].slice(0, 4) !== notice.rangeEnd.slice(0, 4);
     const window = dateLabel(notice.dates[0], full || crossYear) + " – " + dateLabel(notice.rangeEnd, true);

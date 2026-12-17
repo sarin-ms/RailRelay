@@ -4,7 +4,7 @@ import { escapeHtml, renderStationTimings, renderTimetable } from "../shared/tim
 
 function noticeContent(item: PublishedNotice) {
   const fields = [
-    [item.rangeEnd ? "Journey window" : "Journey start dates", journeys(item, true)],
+    [item.effectiveFrom ? "Effective date" : item.rangeEnd ? "Journey window" : "Journey start dates", journeys(item, true)],
     ["Arrival", item.arrival],
     ["Terminates at", item.terminatesAt],
     ["Reason", item.reason],
@@ -18,6 +18,7 @@ function noticeContent(item: PublishedNotice) {
     '<p><strong>' + escapeHtml(item.change) + '</strong> · ' + escapeHtml(item.impact) + '</p></header>' +
     '<dl>' + fields + '</dl>' +
     (item.stationTimings?.length ? renderStationTimings(item.stationTimings) : "") +
+    (item.addedStops?.length ? renderTimetable(item.addedStops, true) : "") +
     (item.stops?.length ? renderTimetable(item.stops) : "") +
     '<a href="' + escapeHtml(source.href) + '" rel="noopener" target="_blank">' +
     (source.hostname.endsWith(".indianrailways.gov.in") ? "Railway bulletin" : "Community source") +

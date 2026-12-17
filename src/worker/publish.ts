@@ -20,29 +20,41 @@ function sourceUrl(input: string) {
 const overlaps = `
   withdrawn IS NULL AND train = ?1
   AND (
-    status = 'Cancelled' OR ?2 = 'Cancelled'
-    OR (status = ?2 AND coalesce(json_type(payload, '$.stationTimings') = 'array', 0) = ?7)
+    CASE
+      WHEN status = 'Service change' OR ?2 = 'Service change' THEN
+        status = ?2 AND lower(json_extract(payload, '$.impact')) = lower(json_extract(?9, '$.impact'))
+      WHEN status = 'Stop added' OR ?2 = 'Stop added' THEN
+        status = ?2 AND EXISTS (
+          SELECT 1 FROM json_each(payload, '$.addedStops') AS current, json_each(?9, '$.addedStops') AS incoming
+          WHERE lower(json_extract(current.value, '$.station')) = lower(json_extract(incoming.value, '$.station'))
+        )
+      ELSE status = 'Cancelled' OR ?2 = 'Cancelled'
+        OR (status = ?2 AND coalesce(json_type(payload, '$.stationTimings') = 'array', 0) = ?7)
+    END
   )
-  AND first_date <= ?4 AND last_date >= ?3
+  AND first_date <= ?4
+  AND (last_date >= ?3 OR json_extract(payload, '$.effectiveFrom') = 1)
   AND (
-    (json_extract(payload, '$.rangeEnd') IS NOT NULL AND ?5 IS NOT NULL)
+    ((json_extract(payload, '$.rangeEnd') IS NOT NULL OR json_extract(payload, '$.effectiveFrom') = 1) AND ?5 IS NOT NULL)
     OR EXISTS (
       SELECT 1 FROM json_each(?6) AS incoming, json_each(payload, '$.dates') AS current
       WHERE incoming.value = current.value
         OR (json_extract(payload, '$.rangeEnd') IS NOT NULL AND incoming.value BETWEEN first_date AND last_date)
+        OR (json_extract(payload, '$.effectiveFrom') = 1 AND incoming.value >= first_date)
         OR (?5 IS NOT NULL AND current.value BETWEEN ?3 AND ?4)
     )
   )`;
 
 function statements(db: D1Database, item: Notice, id: string, source: string) {
-  const args = [item.number, item.status, item.dates[0], item.rangeEnd ?? item.dates.at(-1)!,
-    item.rangeEnd ?? null, JSON.stringify(item.dates), item.stationTimings?.length ? 1 : 0];
+  const end = item.effectiveFrom ? "9999-12-31" : item.rangeEnd;
+  const args = [item.number, item.status, item.dates[0], end ?? item.dates.at(-1)!,
+    end ?? null, JSON.stringify(item.dates), item.stationTimings?.length ? 1 : 0];
   const insert = db.prepare(`
     INSERT INTO notices (id, payload, source, published)
     SELECT ?8, ?9, ?10, ?11 WHERE NOT EXISTS (SELECT 1 FROM notices WHERE ${overlaps})
     ON CONFLICT(id) DO NOTHING
   `).bind(...args, id, JSON.stringify(item), source, new Date().toISOString());
-  const existing = db.prepare(`SELECT id, payload FROM notices WHERE ${overlaps} LIMIT 1`).bind(...args);
+  const existing = db.prepare(`SELECT id, payload FROM notices WHERE ${overlaps} LIMIT 1`).bind(...args, id, JSON.stringify(item));
   return [insert, existing];
 }
 

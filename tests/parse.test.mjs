@@ -255,3 +255,37 @@ test("Christmas specials keep separate journey dates, overnight stops and arriva
   assert.deepEqual(notices[0].stops[11].arrival, { time: "00:18", day: 2 });
   assert.deepEqual(notices[1].stops.at(-1).arrival, { time: "09:10", day: 2 });
 });
+
+const panakudi = readFileSync(new URL("./fixtures/added-stops.txt", import.meta.url), "utf8");
+
+test("shared effective dates produce ongoing added-stop notices in both directions", () => {
+  for (const text of [panakudi, panakudi.replaceAll("*", "\\*").replaceAll("\n", "\\\r\n")]) {
+    const { notices, errors } = parseNotices(text);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(notices.map(({ number, status, dates, effectiveFrom, addedStops }) => [
+      number, status, dates, effectiveFrom, addedStops[0].station, addedStops[0].arrival.time, addedStops[0].departure.time,
+    ]), [
+      ["16729", "Stop added", ["2026-12-18"], true, "North Panakudi", "02:34", "02:35"],
+      ["16730", "Stop added", ["2026-12-18"], true, "North Panakudi", "22:04", "22:05"],
+    ]);
+  }
+});
+
+test("a train's dates override the shared date and a bounded effective notice has an end", () => {
+  const text = panakudi
+    .replace("18th December 2026", "18th December 2026 to 5th January 2027")
+    .replace("*North Panakudi*: 10:04", "Date of journey: 25 December 2026\n*North Panakudi*: 10:04");
+  const { notices, errors } = parseNotices(text);
+  assert.deepEqual(errors, []);
+  assert.equal(notices[0].rangeEnd, "2027-01-05");
+  assert.equal(notices[0].effectiveFrom, undefined);
+  assert.deepEqual(notices[1].dates, ["2026-12-25"]);
+  assert.equal(notices[1].effectiveFrom, undefined);
+});
+
+test("an ordinary shared journey date does not create an ongoing update", () => {
+  const { notices, errors } = parseNotices(panakudi.replace("Effective from", "Journey date:"));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(notices.map(n => n.effectiveFrom), [undefined, undefined]);
+  assert.deepEqual(notices.map(n => n.dates), [["2026-12-18"], ["2026-12-18"]]);
+});
