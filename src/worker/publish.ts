@@ -18,7 +18,7 @@ function sourceUrl(input: string) {
 // Compare actual dates within the two windows. Two lists can have overlapping
 // bounds yet no common date, e.g. the Monday and Friday services of one train.
 const overlaps = `
-  withdrawn IS NULL AND train = ?1
+  train = ?1
   AND (
     CASE
       WHEN status = 'Service change' OR ?2 = 'Service change' THEN
@@ -45,17 +45,27 @@ const overlaps = `
     )
   )`;
 
-function statements(db: D1Database, item: Notice, id: string, source: string) {
+const activeOverlap = "withdrawn IS NULL AND " + overlaps;
+
+// Contributors can intentionally replace a withdrawn notice. Automated imports must respect withdrawals.
+export function noticeInsert(item: Notice, id: string, source: string, origin: "discord" | "automatic") {
   const end = item.effectiveFrom ? "9999-12-31" : item.rangeEnd;
   const args = [item.number, item.status, item.dates[0], end ?? item.dates.at(-1)!,
     end ?? null, JSON.stringify(item.dates), item.stationTimings?.length ? 1 : 0];
-  const insert = db.prepare(`
+  const guard = origin === "automatic" ? overlaps : activeOverlap;
+  const sql = `
     INSERT INTO notices (id, payload, source, published)
-    SELECT ?8, ?9, ?10, ?11 WHERE NOT EXISTS (SELECT 1 FROM notices WHERE ${overlaps})
+    SELECT ?8, ?9, ?10, ?11 WHERE NOT EXISTS (SELECT 1 FROM notices WHERE ${guard})
     ON CONFLICT(id) DO NOTHING
-  `).bind(...args, id, JSON.stringify(item), source, new Date().toISOString());
-  const existing = db.prepare(`SELECT id, payload FROM notices WHERE ${overlaps} LIMIT 1`).bind(...args, id, JSON.stringify(item));
-  return [insert, existing];
+  `;
+  return { sql, args: [...args, id, JSON.stringify(item), source, new Date().toISOString()] };
+}
+
+function statements(db: D1Database, item: Notice, id: string, source: string) {
+  const { sql, args } = noticeInsert(item, id, source, "discord");
+  const existing = db.prepare(`SELECT id, payload FROM notices WHERE ${activeOverlap} LIMIT 1`)
+    .bind(...args.slice(0, 9));
+  return [db.prepare(sql).bind(...args), existing];
 }
 
 function sameNotice(previous: Notice, incoming: Notice) {
