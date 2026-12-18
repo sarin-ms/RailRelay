@@ -1,3 +1,4 @@
+import { syncReleases } from "./railway-sync.ts";
 import type { Feed, Notice } from "../shared/notice.ts";
 import { scheduleFor } from "./schedule.ts";
 import { discord } from "./discord.ts";
@@ -82,6 +83,10 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
 }
 
 export default {
+  async scheduled(controller, env) {
+    await syncReleases(env, controller.scheduledTime);
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/api/discord" && request.method === "POST") {

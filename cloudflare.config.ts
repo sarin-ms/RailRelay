@@ -1,10 +1,11 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, triggers } from "cf/config";
 
 export default defineConfig(({ mode }) => ({
   worker: {
     name: "railrelay",
     compatibilityDate: "2026-12-14",
     entrypoint: "./src/worker/index.ts",
+    triggers: [triggers.scheduled({ schedule: "*/15 * * * *" })],
     assets: { runWorkerFirst: ["/api/*", "/notices/*", "/terms", "/terms/", "/sitemap.xml"] },
     env: {
       ASSETS: bindings.assets(),
