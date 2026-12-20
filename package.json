@@ -17,9 +17,6 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.3",
-    "@fontsource-variable/space-grotesk": "^5.3.1",
-    "@fontsource/archivo-black": "^5.3.1",
-    "@fontsource/ibm-plex-mono": "^5.3.2",
     "cf": "^1.1.0",
     "lucide": "^1.91.0",
     "miniflare": "^5.20261208.1",

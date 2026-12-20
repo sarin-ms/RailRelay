@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#fcfaf1">
+    <meta name="theme-color" content="#deeff4">
     <meta name="description" content="Find Southern Railway train updates by train number, station or date. Check rescheduled services, cancellations, diversions and special train timetables.">
     <title>Southern Railway Train Updates &amp; Timetables | RailRelay</title>
     <link rel="canonical" href="https://rail-relay-tau.vercel.app/">
@@ -30,50 +30,38 @@
         <a class="brand" href="/" aria-label="RailRelay home">
           <img class="mark" src="/railrelay-logo.png?v=2" width="40" height="40" alt="">RailRelay
         </a>
-        <div class="region"><i data-icon="pin"></i>Southern Railway</div>
         <button id="about" aria-label="About RailRelay"><i data-icon="info"></i><span>About</span></button>
       </div>
     </header>
     <main class="page">
       <section class="hero" aria-labelledby="headline">
         <div class="intro">
-          <h1 id="headline">Train updates<span>.</span></h1>
-          <p>Delays, diversions and schedule changes for Southern Railway.</p>
+          <h1 id="headline">Train updates</h1>
+          <p class="region"><i data-icon="pin"></i>Southern Railway</p>
         </div>
-        <div class="art" aria-hidden="true">
-          <div class="dots"></div>
-          <div class="ticket">
-            <div class="face">
-              <div class="speed"></div><i data-icon="front"></i>
-            </div>
-            <div class="stub"><div></div></div>
-          </div>
-          <span class="spark one">✦</span><span class="spark two">✦</span><span class="spark three">✦</span>
-        </div>
-        <div role="search" class="tools">
-          <label>Find a train
-            <span class="field"><i data-icon="search"></i><input type="search" id="query" placeholder="Train number, name or station" maxlength="100" autocomplete="off" enterkeyhint="search"></span>
-          </label>
-          <label>Journey start date
-            <span class="field picker">
-              <i data-icon="calendar"></i>
-              <span id="dateLabel">Any date</span><i data-icon="down"></i>
-              <input type="date" id="date" aria-label="Journey start date" aria-description="The day the train leaves its first station">
-            </span>
-          </label>
+        <div role="search" class="search">
+          <i data-icon="search"></i>
+          <label class="sr-only" for="query">Find a train by number, name or station</label>
+          <input type="search" id="query" placeholder="Train number, name or station" maxlength="100" autocomplete="off" enterkeyhint="search">
+          <button type="button" id="clearQuery" class="icon-button" aria-label="Clear search" hidden><i data-icon="x"></i></button>
+          <button type="button" id="filterButton" class="icon-button filter-button" aria-label="Filter by update type" aria-haspopup="dialog"><i data-icon="sliders"></i></button>
         </div>
       </section>
       <section class="board" aria-labelledby="feedTitle">
-        <div class="board-head">
-          <h2 id="feedTitle">Updates by journey date</h2>
-          <span id="sample" hidden>Sample notices</span>
-          <button id="reset" hidden><i data-icon="x"></i>Clear filters</button>
+        <div class="toolbar">
+          <nav class="feed-views" aria-label="Notice views">
+            <a href="/" id="activeView" aria-current="page">Active</a>
+            <a href="/?view=archive" id="archiveView">Archive</a>
+          </nav>
+          <button type="button" id="dateButton" class="date-button" aria-haspopup="dialog">
+            <i data-icon="calendar"></i><span id="dateLabel">Any date</span><i data-icon="down"></i>
+          </button>
         </div>
-        <nav class="feed-views" aria-label="Notice views">
-          <a href="/" id="activeView" aria-current="page">Active updates</a>
-          <a href="/?view=archive" id="archiveView">Archive</a>
-        </nav>
-        <div id="filters" role="group" aria-label="Filter by update type"></div>
+        <div class="board-head">
+          <h2 id="feedTitle" class="sr-only">Updates by journey date</h2>
+          <span id="sample" hidden>Sample notices</span>
+          <button type="button" id="reset" hidden><span>Clear filters</span><i data-icon="x"></i></button>
+        </div>
         <div id="feedback" role="status" aria-live="polite">Loading notices…</div>
         <section id="schedule" aria-live="polite" hidden></section>
         <div id="feed"></div>
@@ -85,12 +73,40 @@
         <a href="https://enquiry.indianrail.gov.in/ntes/" target="_blank" rel="noopener">Check NTES <i data-icon="external"></i></a>
       </footer>
     </main>
-    <dialog id="modal" aria-labelledby="modal-title">
-      <form method="dialog"><button class="close" aria-label="Close"><i data-icon="x"></i></button></form>
-      <div id="modalBody"></div>
+    <dialog id="modal" class="sheet" aria-labelledby="modal-title">
+      <div class="sheet-head">
+        <h2 id="modal-title">Train notice</h2>
+        <form method="dialog"><button class="close" aria-label="Close"><i data-icon="x"></i></button></form>
+      </div>
+      <div id="modalBody" class="sheet-body"></div>
+    </dialog>
+    <dialog id="filterDialog" class="sheet compact-sheet" aria-labelledby="filter-title">
+      <div class="sheet-head">
+        <h2 id="filter-title">Update type</h2>
+        <form method="dialog"><button class="close" aria-label="Close"><i data-icon="x"></i></button></form>
+      </div>
+      <div id="filters" class="sheet-body" role="group" aria-label="Filter by update type"></div>
+    </dialog>
+    <dialog id="dateDialog" class="sheet compact-sheet" aria-labelledby="date-title">
+      <div class="sheet-head">
+        <h2 id="date-title">Journey start date</h2>
+        <form method="dialog"><button class="close" aria-label="Close"><i data-icon="x"></i></button></form>
+      </div>
+      <div class="sheet-body">
+        <div class="month">
+          <button type="button" class="icon-button" id="previousMonth" aria-label="Previous month"><i data-icon="left"></i></button>
+          <p id="monthLabel" aria-live="polite"></p>
+          <button type="button" class="icon-button" id="nextMonth" aria-label="Next month"><i data-icon="right"></i></button>
+        </div>
+        <div class="calendar-grid weekdays" aria-hidden="true">
+          <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
+        </div>
+        <div id="calendarDays" class="calendar-grid" role="group" aria-label="Days in selected month"></div>
+        <p class="calendar-note">Select the date the train leaves its first station.</p>
+        <button type="button" class="any-date" id="clearDate">Any date</button>
+      </div>
     </dialog>
     <template id="aboutContent">
-      <h2 id="modal-title">About RailRelay</h2>
       <p>RailRelay collects community notices for trains serving the Southern Railway region. Coverage depends on the updates shared by contributors.</p>
       <p id="dateHint">The journey start date is the day the train leaves its first station, even when you board after midnight.</p>
       <p>A planned delay is an advance notice. Check your train’s current running status before travelling.</p>
@@ -98,16 +114,14 @@
     </template>
     <template id="card">
       <article class="notice">
-        <div class="card-top">
-          <div class="notice-head"><span class="number"></span><span class="status"></span></div>
-          <h3></h3>
-          <div class="route"></div>
-        </div>
-        <div class="effect"><strong></strong><span></span></div>
-        <div class="card-foot">
-          <span class="dates"><i data-icon="calendar"></i></span>
-          <a class="details">Details <i data-icon="right"></i></a>
-        </div>
+        <header class="notice-head">
+          <span class="number"><i data-icon="front"></i></span>
+          <span class="status"></span>
+        </header>
+        <h3 class="route"></h3>
+        <p class="effect"></p>
+        <p class="dates" hidden></p>
+        <a class="details"><i data-icon="right"></i></a>
       </article>
     </template>
     <script type="module" src="/src/client/main.ts"></script>

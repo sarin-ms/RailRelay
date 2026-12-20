@@ -1,11 +1,10 @@
-import "@fontsource/archivo-black/latin-400.css";
-import "@fontsource/ibm-plex-mono/latin-600.css";
 import "./style.css";
+import { journeyCalendar, validJourneyDate } from "./calendar.ts";
 import { clearSchedule, showSchedule } from "./schedule.ts";
 import {
   TrainFront, Search, MapPin, Info, CalendarDays, ChevronDown, ChevronRight,
   CalendarClock, Clock3, Route, CircleX, Ticket, X, ArrowUpRight, ArrowRight, Copy,
-  createElement, type IconNode,
+  Check, ChevronLeft, List, SlidersHorizontal, createElement, type IconNode,
 } from "lucide";
 import { renderStationTimings, renderTimetable } from "../shared/timetable.ts";
 import { dateLabel, journeys, noticePath } from "../shared/site.ts";
@@ -14,7 +13,7 @@ import { statuses, type Feed, type PublishedNotice, type Status } from "../share
 const icons: Record<string, IconNode> = {
   pin: MapPin, info: Info, front: TrainFront,
   calendar: CalendarDays, down: ChevronDown, search: Search,
-  x: X, right: ChevronRight, external: ArrowUpRight,
+  x: X, left: ChevronLeft, right: ChevronRight, external: ArrowUpRight, sliders: SlidersHorizontal,
 };
 const statusIcons: Record<Status, IconNode> = {
   Rescheduled: CalendarClock, Delayed: Clock3, Diverted: Route, Cancelled: CircleX, Special: Ticket,
@@ -35,7 +34,10 @@ function addIcons(parent: ParentNode) {
 addIcons(document);
 
 const query = document.querySelector<HTMLInputElement>("#query")!;
-const date = document.querySelector<HTMLInputElement>("#date")!;
+const dateButton = document.querySelector<HTMLButtonElement>("#dateButton")!;
+const filterButton = document.querySelector<HTMLButtonElement>("#filterButton")!;
+const filterDialog = document.querySelector<HTMLDialogElement>("#filterDialog")!;
+const clearQuery = document.querySelector<HTMLButtonElement>("#clearQuery")!;
 const filters = document.querySelector<HTMLElement>("#filters")!;
 const activeView = document.querySelector<HTMLAnchorElement>("#activeView")!;
 const archiveView = document.querySelector<HTMLAnchorElement>("#archiveView")!;
@@ -45,32 +47,62 @@ const feed = document.querySelector<HTMLElement>("#feed")!;
 const feedback = document.querySelector<HTMLElement>("#feedback")!;
 const modal = document.querySelector<HTMLDialogElement>("#modal")!;
 const body = document.querySelector<HTMLElement>("#modalBody")!;
+const modalTitle = document.querySelector<HTMLElement>("#modal-title")!;
 const card = document.querySelector<HTMLTemplateElement>("#card")!;
 const feedViews = [[activeView, false], [archiveView, true]] as const;
-function cardDate(item: PublishedNotice, today: string) {
-  if (!item.journeyDate || !today) return journeys(item);
-  const past = item.archived || item.journeyDate < today;
-  if (item.effectiveFrom) return journeys(item);
-  if (item.rangeEnd) {
-    const prefix = past ? "Past · " : item.dates[0] <= today ? "Active · " : "";
-    return prefix + journeys(item);
-  }
-  const label = dateLabel(item.journeyDate, true);
-  const prefix = past ? "Past · " : item.journeyDate === today ? "Today · " : "";
-  const others = item.dates.length - 1;
-  return prefix + label + (others ? " + " + others + (others === 1 ? " date" : " dates") : "");
+const dayFormat = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const indiaDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" });
+
+function renderRoute(item: PublishedNotice, heading: HTMLElement) {
+  const destination = document.createElement("span");
+  destination.className = "destination";
+  const name = document.createElement("span");
+  name.textContent = item.to;
+  destination.append(icon(ArrowRight), name);
+  heading.append(item.from, destination);
 }
 
-function renderCard(item: PublishedNotice, today: string) {
+function statusLabel(item: PublishedNotice) {
+  return item.status === "Cancelled" && /partial/i.test(item.change) ? "Partly cancelled" : item.status;
+}
+
+function noticeSummary(item: PublishedNotice) {
+  const { change, impact, status, arrival, terminatesAt } = item;
+  if (status === "Delayed") {
+    const delay = /^\+(\d+) min$/.exec(change);
+    if (delay && impact === "Planned delay en route") {
+      const minutes = Number(delay[1]);
+      const hours = Math.floor(minutes / 60);
+      const duration = [hours ? hours + " hr" : "", minutes % 60 ? (minutes % 60) + " min" : ""].filter(Boolean).join(" ");
+      if (duration) return duration + " delay en route";
+    }
+  }
+  if (status === "Diverted" && /^Via /i.test(impact)) return impact;
+  if (status === "Cancelled" && terminatesAt) return "Service ends at " + terminatesAt;
+  if (status === "Cancelled" && change === "Full route") return impact;
+  if (status === "Stop added" && change === "Additional stop") return "New stop at " + impact;
+  if (status === "Special" && /^\d{2}:\d{2}$/.test(change) && /^Departs from /i.test(impact)) {
+    return "Departs " + change + (arrival ? " · Arrives " + arrival : "");
+  }
+  return change === impact ? change : change + " · " + impact;
+}
+
+function renderCard(item: PublishedNotice) {
   const article = card.content.firstElementChild!.cloneNode(true) as HTMLElement;
   article.dataset.status = item.status;
-  article.querySelector(".number")!.textContent = item.number;
-  article.querySelector(".status")!.append(icon(statusIcons[item.status]), item.status);
-  article.querySelector("h3")!.textContent = item.name;
-  article.querySelector(".route")!.append(item.from, icon(ArrowRight), item.to);
-  article.querySelector(".effect strong")!.textContent = item.change;
-  article.querySelector(".effect span")!.textContent = item.impact;
-  article.querySelector(".dates")!.append(cardDate(item, today));
+  article.querySelector(".number")!.append(item.number);
+  article.querySelector(".status")!.append(icon(statusIcons[item.status]), statusLabel(item));
+  renderRoute(item, article.querySelector(".route")!);
+  article.querySelector(".effect")!.textContent = noticeSummary(item);
+  const dates = article.querySelector<HTMLElement>(".dates")!;
+  if (item.effectiveFrom || item.rangeEnd) {
+    dates.textContent = journeys(item);
+    dates.hidden = false;
+  } else if (item.dates.length > 1) {
+    const others = item.dates.length - 1;
+    dates.textContent = "+" + others + (others === 1 ? " other date" : " other dates");
+    dates.hidden = false;
+  }
   const details = article.querySelector<HTMLAnchorElement>(".details")!;
   details.href = noticePath(item.id);
   details.setAttribute("aria-label", "Details for " + item.number + " · " + item.name);
@@ -87,10 +119,34 @@ function renderCard(item: PublishedNotice, today: string) {
 }
 
 function showNotice(item: PublishedNotice) {
-  const title = document.createElement("h2");
-  title.id = "modal-title";
-  title.textContent = item.number + " · " + item.name;
-  body.replaceChildren(title);
+  modalTitle.textContent = "Train notice";
+  const heading = document.createElement("div");
+  heading.className = "notice-head";
+  heading.dataset.status = item.status;
+  const number = document.createElement("span");
+  number.className = "number";
+  number.append(icon(TrainFront), item.number);
+  const status = document.createElement("span");
+  status.className = "status";
+  status.append(icon(statusIcons[item.status]), statusLabel(item));
+  heading.append(number, status);
+  const route = document.createElement("h3");
+  route.className = "route";
+  renderRoute(item, route);
+  const name = document.createElement("p");
+  name.className = "notice-name";
+  name.textContent = item.name;
+  const impact = document.createElement("div");
+  impact.className = "notice-impact";
+  const summary = document.createElement("strong");
+  summary.textContent = noticeSummary(item);
+  impact.append(summary);
+  if (item.reason) {
+    const reason = document.createElement("p");
+    reason.textContent = item.reason;
+    impact.append(reason);
+  }
+  body.replaceChildren(heading, route, name, impact);
   const info = document.createElement("dl");
   function field(label: string, value?: string) {
     if (!value) return;
@@ -101,11 +157,9 @@ function showNotice(item: PublishedNotice) {
     info.append(term, description);
   }
   if (item.archived) field("Notice status", "Archived");
-  field("Route", item.from + " → " + item.to);
-  field(item.status, item.change + " · " + item.impact);
+  if (item.status === "Cancelled" && item.terminatesAt) field("Cancelled service", item.impact);
   field(item.effectiveFrom ? "Effective date" : item.rangeEnd ? "Journey window" : "Journey start dates", journeys(item, true));
-  field("Arrival", item.arrival);
-  field("Reason", item.reason);
+  if (item.arrival && !summary.textContent.includes(item.arrival)) field("Arrival", item.arrival);
   field("Via", item.via);
   field("Skipped stops", item.skipped);
   field(item.sample ? "Sample notice" : "Added to RailRelay", new Date(item.published).toLocaleString("en-IN", {
@@ -133,19 +187,26 @@ function showNotice(item: PublishedNotice) {
   if (item.stationTimings?.length) body.insertAdjacentHTML("beforeend", renderStationTimings(item.stationTimings));
   if (item.addedStops?.length) body.insertAdjacentHTML("beforeend", renderTimetable(item.addedStops, true));
   if (item.stops?.length) body.insertAdjacentHTML("beforeend", renderTimetable(item.stops));
-  body.append(source, copy);
+  const actions = document.createElement("div");
+  actions.className = "notice-actions";
+  actions.append(source, copy);
+  body.append(actions);
   modal.showModal();
+  modal.scrollTop = 0;
 }
 
 document.querySelector("#about")!.addEventListener("click", () => {
   const about = document.querySelector<HTMLTemplateElement>("#aboutContent")!;
+  modalTitle.textContent = "About RailRelay";
   body.replaceChildren(about.content.cloneNode(true));
   addIcons(body);
   modal.showModal();
 });
-modal.addEventListener("click", event => {
-  if (event.target === modal) modal.close();
-});
+for (const dialog of document.querySelectorAll<HTMLDialogElement>(".sheet")) {
+  dialog.addEventListener("click", event => {
+    if (event.target === dialog) dialog.close();
+  });
+}
 modal.addEventListener("close", () => {
   const url = new URL(location.href);
   if (!url.searchParams.has("id")) return;
@@ -156,13 +217,46 @@ modal.addEventListener("close", () => {
   }
 });
 
-let selected = "";
+let selected: Status | "" = "";
+let journeyDate = "";
 let archivedView = false;
 let request: AbortController | undefined;
 let pendingSearch: number | undefined;
 let refresh: number | undefined;
 const displayed = new Map<string, string>();
 let feedDay = "";
+let currentGroup: { key: string; cards: HTMLElement } | undefined;
+
+function placeCard(item: PublishedNotice, today: string) {
+  const journey = item.journeyDate || item.dates[0];
+  const ongoing = item.effectiveFrom && item.dates[0] < (journeyDate || today);
+  const key = ongoing ? "ongoing" : journey;
+  if (currentGroup?.key !== key) {
+    const group = document.createElement("section");
+    const heading = document.createElement("h3");
+    heading.className = "day-heading";
+    const journeyStart = new Date(journey + "T00:00:00Z");
+    const tomorrow = new Date(today + "T00:00:00Z");
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    const relative = journey === today ? "Today" : journey === tomorrow.toISOString().slice(0, 10) ? "Tomorrow" : "";
+    if (ongoing) {
+      heading.textContent = "Ongoing changes";
+    } else if (relative) {
+      const label = document.createElement("time");
+      label.dateTime = journey;
+      label.textContent = dayFormat.format(journeyStart);
+      heading.append(relative, label);
+    } else {
+      heading.textContent = dateLabel(journey, true);
+    }
+    const cards = document.createElement("div");
+    cards.className = "day-cards";
+    group.append(heading, cards);
+    feed.append(group);
+    currentGroup = { key, cards };
+  }
+  currentGroup.cards.append(renderCard(item));
+}
 
 function setFeedback(message: string, action?: string) {
   feedback.className = message ? "message" : "sr-only";
@@ -179,7 +273,7 @@ function setFeedback(message: string, action?: string) {
 function currentFilters() {
   const params = new URLSearchParams();
   if (query.value.trim()) params.set("q", query.value.trim());
-  if (date.value) params.set("date", date.value);
+  if (journeyDate) params.set("date", journeyDate);
   if (selected) params.set("status", selected);
   return params;
 }
@@ -187,6 +281,7 @@ function currentFilters() {
 function clearFeed() {
   clearSchedule();
   displayed.clear();
+  currentGroup = undefined;
   feed.replaceChildren();
   document.querySelector<HTMLElement>("#sample")!.hidden = true;
 }
@@ -194,7 +289,7 @@ function clearFeed() {
 function scheduleRefresh() {
   clearTimeout(refresh);
   refresh = window.setTimeout(() => {
-    if (document.hidden || modal.open || feed.contains(document.activeElement) ||
+    if (document.hidden || document.querySelector("dialog[open]") || feed.contains(document.activeElement) ||
         pendingSearch !== undefined || location.search.includes("id=")) {
       scheduleRefresh();
     } else {
@@ -213,6 +308,11 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
   const params = currentFilters();
   const active = params.size > 0;
   reset.hidden = !active;
+  reset.querySelector("span")!.textContent = selected && !params.has("q") && !journeyDate ? selected : "Clear filters";
+  reset.setAttribute("aria-label", selected && !params.has("q") && !journeyDate ? "Remove " + selected + " filter" : "Clear filters");
+  clearQuery.hidden = !query.value;
+  filterButton.classList.toggle("is-filtered", Boolean(selected));
+  filterButton.setAttribute("aria-label", selected ? "Filter by update type, " + selected + " selected" : "Filter by update type");
   document.querySelector("#feedTitle")!.textContent = archivedView ? "Archived updates"
     : active ? "Matching updates" : "Updates by journey date";
   for (const [link, archived] of feedViews) {
@@ -222,10 +322,14 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
   }
   // A date search from the main feed can also find archived notices for that day.
   if (archivedView) params.set("scope", "archive");
-  else if (!date.value) params.set("scope", "active");
-  document.querySelector("#dateLabel")!.textContent = date.value ? dateLabel(date.value, true) : "Any date";
+  else if (!journeyDate) params.set("scope", "active");
+  document.querySelector("#dateLabel")!.textContent = journeyDate ? dateLabel(journeyDate) : "Any date";
+  dateButton.classList.toggle("is-filtered", Boolean(journeyDate));
+  dateButton.setAttribute("aria-label", journeyDate ? "Journey start date, " + dateLabel(journeyDate, true) : "Journey start date, any date");
   for (const filter of filters.querySelectorAll("button")) {
-    filter.setAttribute("aria-pressed", String(filter.dataset.status === selected));
+    const pressed = filter.dataset.status === selected;
+    filter.setAttribute("aria-pressed", String(pressed));
+    filter.querySelector(".selected-icon")?.toggleAttribute("hidden", !pressed);
   }
   if (mode === "append") {
     params.set("offset", String(displayed.size));
@@ -250,21 +354,21 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
       if (displayed.has(item.id)) continue;
       displayed.set(item.id, item.journeyDate);
       if (item.sample) document.querySelector<HTMLElement>("#sample")!.hidden = false;
-      feed.append(renderCard(item, result.today));
+      placeCard(item, result.today);
     }
     more.hidden = !result.more;
     const term = params.get("q") ?? "";
-    const pastOnly = !date.value && result.items.every(item => item.journeyDate < result.today);
+    const pastOnly = !journeyDate && result.items.every(item => item.journeyDate < result.today);
     const exact = /^\d{5}$/.test(term);
     const name = /^[\p{L}][\p{L} .'-]{3,59}$/u.test(term);
     if (!archivedView && mode !== "append" && !selected && ((exact && pastOnly) || (!displayed.size && (exact || name)))) {
       setFeedback("");
-      await showSchedule(term, date.value, signal, number => {
+      await showSchedule(term, journeyDate, signal, number => {
         query.value = number;
         applyFilters();
       });
     } else if (displayed.size) setFeedback("");
-    else if (active) setFeedback("No notices found for these filters.", "Clear filters");
+    else if (active) setFeedback("No notices found for these filters.");
     else setFeedback(archivedView ? "No archived updates yet." : "No active notices.");
   } catch {
     if (!signal.aborted && mode !== "refresh") setFeedback("Couldn’t load updates.", "Try again");
@@ -288,7 +392,7 @@ function applyFilters() {
 
 function clearFilters() {
   query.value = "";
-  date.value = "";
+  journeyDate = "";
   selected = "";
   applyFilters();
 }
@@ -304,27 +408,36 @@ if (feed) {
       load();
     });
   }
-  for (const value of ["", ...statuses]) {
+  for (const value of ["", ...statuses] as const) {
     const button = document.createElement("button");
+    button.type = "button";
     button.dataset.status = value;
-    button.textContent = value || "All";
+    const check = icon(Check);
+    check.classList.add("selected-icon");
+    button.append(icon(value ? statusIcons[value] : List), value || "All updates", check);
     button.onclick = () => {
       selected = value;
+      filterDialog.close();
       applyFilters();
     };
     filters.append(button);
   }
+  filterButton.onclick = () => filterDialog.showModal();
   query.oninput = () => {
+    clearQuery.hidden = !query.value;
     clearTimeout(pendingSearch);
     pendingSearch = window.setTimeout(applyFilters, 180);
   };
-  date.onchange = applyFilters;
-  date.onclick = event => {
-    if (typeof date.showPicker === "function" && navigator.userActivation.isActive) {
-      event.preventDefault();
-      date.showPicker();
-    }
+  clearQuery.onclick = () => {
+    query.value = "";
+    query.focus();
+    applyFilters();
   };
+  const openCalendar = journeyCalendar(value => {
+    journeyDate = value;
+    applyFilters();
+  });
+  dateButton.onclick = () => openCalendar(journeyDate, feedDay || indiaDate.format(new Date()));
   reset.onclick = clearFilters;
   more.onclick = () => load("append");
 }
@@ -333,7 +446,8 @@ async function restore() {
   const params = new URLSearchParams(location.search);
   archivedView = params.get("view") === "archive";
   query.value = params.get("q") || "";
-  date.value = params.get("date") || "";
+  const value = params.get("date") || "";
+  journeyDate = validJourneyDate(value) ? value : "";
   selected = statuses.find(status => status === params.get("status")) || "";
   const id = params.get("id");
   if (!id) modal.close();
