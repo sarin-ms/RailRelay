@@ -17,13 +17,16 @@ test("scheduled sync retries failed downloads and checks each published release 
     ],
     compatibilityDate: "2026-12-14",
     d1Databases: ["DB"],
+    bindings: { RAILWAY_SOURCE_TOKEN: "railway-source-test" },
     outboundService: async request => {
       const url = new URL(request.url);
-      assert.equal(url.origin, "https://sr.indianrailways.gov.in");
-      const id = url.pathname.split("/").at(-1);
+      assert.equal(url.origin, "https://rail-relay-tau.vercel.app");
+      assert.equal(url.pathname, "/api/railway-source");
+      assert.equal(request.headers.get("Authorization"), "Bearer railway-source-test");
+      const id = url.searchParams.get("id");
       counts.set(id, (counts.get(id) ?? 0) + 1);
       const html = body => new Response(body, { headers: { "Content-Type": "text/html; charset=utf-8" } });
-      if (id === "812") return html(["1234", "1235", "1236", "1235", "56"].map(key =>
+      if (id === "archive") return html(["1234", "1235", "1236", "1235", "56"].map(key =>
         '<a href="/documents/press-release/preview/' + key + '">View</a>').join(""));
       if (id === "1234" && counts.get(id) === 1) return new Response("", { status: 503 });
       const date = id === "1235" ? "31.10.2026" : "18.12.2026";

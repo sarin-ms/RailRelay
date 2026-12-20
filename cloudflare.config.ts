@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => ({
     env: {
       ASSETS: bindings.assets(),
       AI: bindings.ai(),
+      RAILWAY_SOURCE_TOKEN: bindings.secret(),
       DISCORD_PUBLIC_KEY: bindings.secret(),
       DISCORD_GUILD_ID: bindings.secret(),
       DISCORD_CONTRIBUTORS: bindings.secret(),

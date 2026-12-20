@@ -9,6 +9,7 @@ if (worker && (worker.protocol !== "https:" || worker.pathname !== "/" ||
 export const config = {
   framework: null,
   buildCommand: "npm run build",
+  regions: ["bom1"],
   outputDirectory: ".cloudflare/output/v1/workers/default/assets",
   rewrites: worker ? [
     { source: "/api/schedule", destination: new URL("/api/schedule", worker).href },

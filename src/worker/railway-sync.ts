@@ -2,12 +2,20 @@ import { logChanges, type NoticeEvent } from "./log.ts";
 import { archiveUrl, readDocument, releaseIds } from "./railway-html.ts";
 import { issueDate, parseRelease } from "./railway-press.ts";
 import { railwayStatements, releaseUrl } from "./railway-store.ts";
+import { siteOrigin } from "../shared/site.ts";
 
-async function download(url: string) {
+async function download(id: string, token?: string) {
+  // Cron invocations can run far from the railway host. The production relay fetches from Mumbai.
+  const url = token ? new URL("/api/railway-source", siteOrigin) : id === "archive" ? archiveUrl : releaseUrl(id);
+  const headers = new Headers({ Accept: "text/html" });
+  if (url instanceof URL && token) {
+    url.searchParams.set("id", id);
+    headers.set("Authorization", "Bearer " + token);
+  }
   const response = await fetch(url, {
-    headers: { Accept: "text/html" },
+    headers,
     redirect: "manual",
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(20000),
   });
   if (!response.ok || !response.headers.get("Content-Type")?.includes("text/html")) {
     throw new Error("Unexpected response from Southern Railway (" + response.status + ")");
@@ -18,7 +26,7 @@ async function download(url: string) {
 // The archive has pinned entries. Compare every listed ID with the ledger, including gaps.
 export async function syncReleases(env: Env, now: number) {
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(now);
-  const ids = await releaseIds(await download(archiveUrl));
+  const ids = await releaseIds(await download("archive", env.RAILWAY_SOURCE_TOKEN));
   const { results } = await env.DB.prepare("SELECT id FROM railway_imports").all<{ id: string }>();
   const known = new Set(results.map(row => row.id));
   const events: NoticeEvent[] = [];
@@ -26,7 +34,7 @@ export async function syncReleases(env: Env, now: number) {
   const pending = ids.filter(id => Number(id) >= 1109 && !known.has(id));
   for (const id of pending.slice(0, 3)) {
     try {
-      const document = await readDocument(await download(releaseUrl(id)));
+      const document = await readDocument(await download(id, env.RAILWAY_SOURCE_TOKEN));
       if (!document.paragraphs.length && !document.rows.length) throw new Error("Missing release content");
       const issued = issueDate(document.paragraphs);
       if (issued && issued > today) continue;
