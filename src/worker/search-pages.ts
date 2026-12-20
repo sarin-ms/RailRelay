@@ -1,10 +1,10 @@
 import type { PublishedNotice } from "../shared/notice.ts";
-import { journeys, noticePath, siteOrigin } from "../shared/site.ts";
+import { noticePath, siteOrigin } from "../shared/site.ts";
+import { renderJourneyField } from "../shared/journey-field.ts";
 import { escapeHtml, renderStationTimings, renderTimetable } from "../shared/timetable.ts";
 
 function noticeContent(item: PublishedNotice) {
   const fields = [
-    [item.effectiveFrom ? "Effective date" : item.rangeEnd ? "Journey window" : "Journey start dates", journeys(item, true)],
     ["Arrival", item.arrival],
     ["Terminates at", item.terminatesAt],
     ["Reason", item.reason],
@@ -17,7 +17,7 @@ function noticeContent(item: PublishedNotice) {
     '<p>' + escapeHtml(item.status) + " · Train " + escapeHtml(item.number) + (item.archived ? " · Archived" : "") + '</p>' +
     '<h1>' + escapeHtml(item.name) + '</h1><p>' + escapeHtml(item.from + " → " + item.to) + '</p>' +
     '<p><strong>' + escapeHtml(item.change) + '</strong> · ' + escapeHtml(item.impact) + '</p></header>' +
-    '<dl>' + fields + '</dl>' +
+    '<dl>' + renderJourneyField(item) + fields + '</dl>' +
     (item.stationTimings?.length ? renderStationTimings(item.stationTimings) : "") +
     (item.addedStops?.length ? renderTimetable(item.addedStops, true) : "") +
     (item.stops?.length ? renderTimetable(item.stops) : "") +

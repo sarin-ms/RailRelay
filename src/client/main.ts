@@ -7,6 +7,7 @@ import {
   Check, ChevronLeft, List, SlidersHorizontal, createElement, type IconNode,
 } from "lucide";
 import { renderStationTimings, renderTimetable } from "../shared/timetable.ts";
+import { renderJourneyField } from "../shared/journey-field.ts";
 import { dateLabel, journeys, noticePath } from "../shared/site.ts";
 import { statuses, type Feed, type PublishedNotice, type Status } from "../shared/notice.ts";
 
@@ -158,7 +159,7 @@ function showNotice(item: PublishedNotice) {
   }
   if (item.archived) field("Notice status", "Archived");
   if (item.status === "Cancelled" && item.terminatesAt) field("Cancelled service", item.impact);
-  field(item.effectiveFrom ? "Effective date" : item.rangeEnd ? "Journey window" : "Journey start dates", journeys(item, true));
+  info.insertAdjacentHTML("beforeend", renderJourneyField(item));
   if (item.arrival && !summary.textContent.includes(item.arrival)) field("Arrival", item.arrival);
   field("Via", item.via);
   field("Skipped stops", item.skipped);

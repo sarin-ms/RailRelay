@@ -315,6 +315,31 @@ dl { margin: 0 }
 dt { margin-bottom: 3px; font-weight: 650 }
 dd { color: var(--muted) }
 dd + dt { margin-top: 13px }
+.journey-months, .journey-days { list-style: none; margin: 0; padding: 0 }
+.journey-months { display: grid; gap: 5px; margin-top: 7px }
+.journey-month { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: start; gap: 7px }
+.journey-month-label { padding-top: 5px; font-size: 13px; font-weight: 650; white-space: nowrap }
+.journey-days { display: flex; flex-wrap: wrap; gap: 4px }
+.journey-days time {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.journey-days strong {
+  min-width: 2ch;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .notice-actions { display: flex; flex-wrap: wrap; gap: 10px }
 .notice-actions a { display: inline-flex; align-items: center; gap: 6px }
 body:has(dialog[open]) { overflow: hidden }
