@@ -93,7 +93,7 @@ export async function publish(db: D1Database, interaction: string, submission: N
   }
   const { notices, errors } = await parseWithFallback(submission.text, ai);
   Object.assign(submission, { notices, errors, source });
-  if (!notices.length) return ["Nothing published. Check the following and retry /notice.", ...errors].join("\n");
+  if (!notices.length) return ["Nothing published. Review the details and resend the notice.", ...errors].join("\n");
   const queries = notices.flatMap((item, index) => statements(db, item, interaction + "-" + index, source));
   const results = await db.batch<{ id: string; payload: string }>(queries);
   const replies: string[] = [];
@@ -133,7 +133,7 @@ export async function publish(db: D1Database, interaction: string, submission: N
     replies.push(item.number + " · " + status + " · <" + origin + noticePath(found.id) + ">");
   }
   const summary = published + " published" + (updated ? ", " + updated + " updated" : "");
-  const attention = errors.length ? ["Needs attention · retry only the affected sections with /notice."] : [];
+  const attention = errors.length ? ["Needs attention · resend only the affected sections."] : [];
   return [summary, ...attention, ...errors, ...replies].join("\n");
 }
 

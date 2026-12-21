@@ -1,4 +1,4 @@
-import { maxBulletinLength } from "../shared/notice.ts";
+import { discordAgent, message, noticeAttachment, readAttachment, type DiscordAttachment } from "./discord-message.ts";
 import { logChanges, type NoticeEvent } from "./log.ts";
 import { publish, withdraw, type NoticeSubmission } from "./publish.ts";
 
@@ -14,7 +14,7 @@ interface Interaction {
     custom_id?: string;
     components?: { component: { custom_id: string; value: string } }[];
     options?: { name: string; value: string }[];
-    resolved?: { attachments?: Record<string, { filename: string; size: number; url: string }> };
+    resolved?: { attachments?: Record<string, DiscordAttachment> };
   };
 }
 
@@ -29,12 +29,6 @@ async function verified(request: Request, raw: string, publicKey: string) {
   if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
   const key = await crypto.subtle.importKey("raw", bytes(publicKey), "Ed25519", false, ["verify"]);
   return crypto.subtle.verify("Ed25519", key, bytes(signature), new TextEncoder().encode(timestamp + raw));
-}
-
-function message(content: string) {
-  const text = content.length <= 2000 ? content : content.slice(0, 1920) +
-    "\nReply shortened. Check the feed for all entries.";
-  return { content: text, allowed_mentions: { parse: [] } };
 }
 
 function reply(content: string) {
@@ -83,16 +77,9 @@ async function processAction(input: Interaction, env: Env, origin: string, event
       text = field("notice");
       source = field("source");
     } else {
-      const file = data.resolved?.attachments?.[option("file")];
-      if (!file || file.size > maxBulletinLength || !file.filename.toLowerCase().endsWith(".txt")) {
-        return { content: "Please use a UTF-8 .txt file of up to 32 KB." };
-      }
-      const url = new URL(file.url);
-      if (url.origin !== "https://cdn.discordapp.com") return { content: "Attach the text file directly in Discord." };
-      const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10000) });
-      if (!response.ok) return { content: "Couldn’t read that attachment. Please reattach it." };
-      text = await response.text();
-      if (text.length > maxBulletinLength) return { content: "Split this notice into smaller files." };
+      const attachment = await readAttachment(data.resolved?.attachments?.[option("file")]);
+      if ("error" in attachment) return { content: attachment.error };
+      text = attachment.text;
       source = option("source");
     }
     submission = { text, source, notices: [], errors: [] };
@@ -111,15 +98,10 @@ async function finish(input: Interaction, result: Promise<DiscordResult>) {
   const { content, submission } = await result;
   const endpoint = "https://discord.com/api/v10/webhooks/" + input.application_id + "/" +
     encodeURIComponent(input.token) + "/messages/@original";
-  const headers = new Headers({ "User-Agent": "DiscordBot (https://github.com/sarin-ms/RailRelay, 0.1.0)" });
+  const headers = new Headers({ "User-Agent": discordAgent });
   let body: string | FormData;
   if (submission) {
-    const filename = "railrelay-notice.json";
-    const form = new FormData();
-    form.set("payload_json", JSON.stringify({ ...message(content), attachments: [{ id: 0, filename }] }));
-    const data = JSON.stringify({ schemaVersion: 1, ...submission, result: content }, null, 2) + "\n";
-    form.set("files[0]", new Blob([data], { type: "application/json" }), filename);
-    body = form;
+    body = noticeAttachment(content, submission);
   } else {
     headers.set("Content-Type", "application/json");
     body = JSON.stringify(message(content));

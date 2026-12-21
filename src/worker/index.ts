@@ -2,6 +2,7 @@ import { syncReleases } from "./railway-sync.ts";
 import type { Feed, Notice, PublishedNotice } from "../shared/notice.ts";
 import { scheduleFor } from "./schedule.ts";
 import { discord } from "./discord.ts";
+import { syncDiscordInbox } from "./discord-inbox.ts";
 import { noticePage, sitemap, termsPage } from "./search-pages.ts";
 
 interface Row {
@@ -131,7 +132,8 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
 
 export default {
   async scheduled(controller, env) {
-    await syncReleases(env, controller.scheduledTime);
+    if (controller.cron === "* * * * *") await syncDiscordInbox(env);
+    else await syncReleases(env, controller.scheduledTime);
   },
 
   async fetch(request, env, ctx) {

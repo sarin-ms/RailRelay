@@ -5,7 +5,7 @@ export default defineConfig(({ mode }) => ({
     name: "railrelay",
     compatibilityDate: "2026-12-14",
     entrypoint: "./src/worker/index.ts",
-    triggers: [triggers.scheduled({ schedule: "*/15 * * * *" })],
+    triggers: [triggers.scheduled({ schedule: "*/15 * * * *" }), triggers.scheduled({ schedule: "* * * * *" })],
     assets: { runWorkerFirst: ["/api/*", "/notices/*", "/terms", "/terms/", "/sitemap.xml"] },
     env: {
       ASSETS: bindings.assets(),
