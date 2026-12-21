@@ -340,3 +340,17 @@ test("the sixteen passenger cancellations stay in their two dated groups", () =>
   assert.deepEqual(notices.filter(n => n.dates[0] === "2027-01-25").map(n => n.number), ["66325"]);
   assert.ok(notices.every(n => n.status === "Cancelled"));
 });
+test("a revised-time notice can give the delay instead of the original departure", () => {
+  const result = parseNotices([
+    "Train No. 12626 – New Delhi – Thiruvananthapuram Central",
+    "Departure Date: 21-12-2026",
+    "Revised Time: 11:00 PM",
+    "Delay: 2 hours 50 minutes",
+    "Reason: Late arrival of pairing train 12625 Thiruvananthapuram Central – New Delhi Kerala SF Express.",
+  ].join("\n"));
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.notices.length, 1);
+  assert.equal(result.notices[0].status, "Rescheduled");
+  assert.equal(result.notices[0].change, "Revised departure 23:00");
+  assert.equal(result.notices[0].impact, "Leaves 170 min later");
+});

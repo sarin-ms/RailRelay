@@ -1,6 +1,6 @@
 import { maxBulletinLength } from "../shared/notice.ts";
 import { logChanges, type NoticeEvent } from "./log.ts";
-import { publish, withdraw } from "./publish.ts";
+import { publish, withdraw, type NoticeSubmission } from "./publish.ts";
 
 interface Interaction {
   type: number;
@@ -62,32 +62,68 @@ function noticeForm() {
   });
 }
 
-async function processAction(input: Interaction, env: Env, origin: string, events: NoticeEvent[]) {
+interface DiscordResult {
+  content: string;
+  submission?: NoticeSubmission;
+}
+
+async function processAction(input: Interaction, env: Env, origin: string, events: NoticeEvent[]): Promise<DiscordResult> {
   const db = env.DB;
   const data = input.data;
   const option = (name: string) => data.options?.find(item => item.name === name)?.value ?? "";
-  if (input.type === 2 && data.name === "withdraw") return withdraw(db, option("id"), events);
-  if (input.type === 5) {
-    const field = (name: string) => data.components?.find(row => row.component.custom_id === name)?.component.value ?? "";
-    return publish(db, input.id, field("notice"), field("source"), origin, events, env.AI);
+  let submission: NoticeSubmission | undefined;
+  try {
+    if (input.type === 2 && data.name === "withdraw") {
+      return { content: await withdraw(db, option("id"), events) };
+    }
+    let text: string;
+    let source: string;
+    if (input.type === 5) {
+      const field = (name: string) => data.components?.find(row => row.component.custom_id === name)?.component.value ?? "";
+      text = field("notice");
+      source = field("source");
+    } else {
+      const file = data.resolved?.attachments?.[option("file")];
+      if (!file || file.size > maxBulletinLength || !file.filename.toLowerCase().endsWith(".txt")) {
+        return { content: "Please use a UTF-8 .txt file of up to 32 KB." };
+      }
+      const url = new URL(file.url);
+      if (url.origin !== "https://cdn.discordapp.com") return { content: "Attach the text file directly in Discord." };
+      const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10000) });
+      if (!response.ok) return { content: "Couldn’t read that attachment. Please reattach it." };
+      text = await response.text();
+      if (text.length > maxBulletinLength) return { content: "Split this notice into smaller files." };
+      source = option("source");
+    }
+    submission = { text, source, notices: [], errors: [] };
+    const content = await publish(db, input.id, submission, origin, events, env.AI);
+    return { content, submission };
+  } catch (error) {
+    console.error(JSON.stringify({ message: "Notice import failed", interaction: input.id,
+      type: error instanceof Error ? error.name : "Unknown" }));
+    const content = "Import failed. Check the feed and resubmit the notice.";
+    submission?.errors.push(content);
+    return { content, submission };
   }
-  const file = data.resolved?.attachments?.[option("file")];
-  if (!file || file.size > maxBulletinLength || !file.filename.toLowerCase().endsWith(".txt")) {
-    return "Please use a UTF-8 .txt file of up to 32 KB.";
-  }
-  const url = new URL(file.url);
-  if (url.origin !== "https://cdn.discordapp.com") return "Attach the text file directly in Discord.";
-  const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10000) });
-  if (!response.ok) return "Couldn’t read that attachment. Please reattach it.";
-  const text = await response.text();
-  if (text.length > maxBulletinLength) return "Split this notice into smaller files.";
-  return publish(db, input.id, text, option("source"), origin, events, env.AI);
 }
 
-async function finish(input: Interaction, result: Promise<string>) {
-  const content = await result;
+async function finish(input: Interaction, result: Promise<DiscordResult>) {
+  const { content, submission } = await result;
   const endpoint = "https://discord.com/api/v10/webhooks/" + input.application_id + "/" +
     encodeURIComponent(input.token) + "/messages/@original";
+  const headers = new Headers({ "User-Agent": "DiscordBot (https://github.com/sarin-ms/RailRelay, 0.1.0)" });
+  let body: string | FormData;
+  if (submission) {
+    const filename = "railrelay-notice.json";
+    const form = new FormData();
+    form.set("payload_json", JSON.stringify({ ...message(content), attachments: [{ id: 0, filename }] }));
+    const data = JSON.stringify({ schemaVersion: 1, ...submission, result: content }, null, 2) + "\n";
+    form.set("files[0]", new Blob([data], { type: "application/json" }), filename);
+    body = form;
+  } else {
+    headers.set("Content-Type", "application/json");
+    body = JSON.stringify(message(content));
+  }
   let status: number | undefined;
 
   // Give Discord time to create the original response after the defer.
@@ -96,15 +132,17 @@ async function finish(input: Interaction, result: Promise<string>) {
     try {
       const response = await fetch(endpoint, {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent": "DiscordBot (https://github.com/sarin-ms/RailRelay, 0.1.0)",
-        },
-        body: JSON.stringify(message(content)),
+        headers,
+        body,
         signal: AbortSignal.timeout(3500),
       });
       if (response.ok) return;
       status = response.status;
+      if (submission && typeof body !== "string" && (status === 400 || status === 413)) {
+        headers.set("Content-Type", "application/json");
+        body = JSON.stringify(message(content + "\nDiscord couldn’t attach the JSON export."));
+        continue;
+      }
       if (status !== 404 && status < 500) break;
     } catch {
       status = undefined;
@@ -135,23 +173,24 @@ export async function discord(request: Request, env: Env, ctx: ExecutionContext)
     return reply("Use /notice to publish a railway update.");
   }
   const events: NoticeEvent[] = [];
-  const result = processAction(input, env, new URL(request.url).origin, events).catch(error => {
-    console.error(JSON.stringify({ message: "Notice import failed", interaction: input.id,
-      type: error instanceof Error ? error.name : "Unknown" }));
-    return "Import failed. Check the feed and resubmit the notice.";
-  });
+  const result = processAction(input, env, new URL(request.url).origin, events);
   // Discord's interaction deadline must never depend on channel delivery.
   ctx.waitUntil(result.then(() => logChanges(env, events)));
 
-  // Use the initial response when the import fits within Discord's 3-second deadline.
-  // A slow import keeps running after the deferred response.
+  // The deferred response lets the bot attach the export through Discord's webhook API.
+  if (input.type === 5 || input.data.name === "notice") {
+    ctx.waitUntil(finish(input, result));
+    return Response.json({ type: 5, data: { flags: 64 } });
+  }
+
+  // Keep the immediate reply for quick withdrawals.
   let timeout: ReturnType<typeof setTimeout> | null = null;
   const deadline = new Promise<undefined>(resolve => {
     timeout = setTimeout(() => resolve(undefined), 1800);
   });
-  const content = await Promise.race([result, deadline]);
+  const completed = await Promise.race([result, deadline]);
   clearTimeout(timeout);
-  if (content !== undefined) return reply(content);
+  if (completed) return reply(completed.content);
 
   ctx.waitUntil(finish(input, result));
   return Response.json({ type: 5, data: { flags: 64 } });

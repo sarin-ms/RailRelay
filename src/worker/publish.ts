@@ -5,6 +5,13 @@ import { noticePath } from "../shared/site.ts";
 
 const channel = "https://whatsapp.com/channel/0029VanyWdCF6smzRcEbbG2Z";
 
+export interface NoticeSubmission {
+  text: string;
+  source: string;
+  notices: Notice[];
+  errors: string[];
+}
+
 function sourceUrl(input: string) {
   if (!input.trim()) return channel;
   if (!URL.canParse(input)) return;
@@ -76,11 +83,16 @@ function sameNotice(previous: Notice, incoming: Notice) {
   return detailsWithoutTimetable(previous) === detailsWithoutTimetable(incoming);
 }
 
-export async function publish(db: D1Database, interaction: string, text: string, link: string, origin: string,
+export async function publish(db: D1Database, interaction: string, submission: NoticeSubmission, origin: string,
   events: NoticeEvent[], ai?: Ai) {
-  const source = sourceUrl(link);
-  if (!source) return "Use a link to the WhatsApp channel post or an Indian Railways bulletin, or leave it blank.";
-  const { notices, errors } = await parseWithFallback(text, ai);
+  const source = sourceUrl(submission.source);
+  if (!source) {
+    const error = "Use a link to the WhatsApp channel post or an Indian Railways bulletin, or leave it blank.";
+    submission.errors.push(error);
+    return error;
+  }
+  const { notices, errors } = await parseWithFallback(submission.text, ai);
+  Object.assign(submission, { notices, errors, source });
   if (!notices.length) return ["Nothing published. Check the following and retry /notice.", ...errors].join("\n");
   const queries = notices.flatMap((item, index) => statements(db, item, interaction + "-" + index, source));
   const results = await db.batch<{ id: string; payload: string }>(queries);
@@ -121,8 +133,8 @@ export async function publish(db: D1Database, interaction: string, text: string,
     replies.push(item.number + " · " + status + " · <" + origin + noticePath(found.id) + ">");
   }
   const summary = published + " published" + (updated ? ", " + updated + " updated" : "");
-  if (errors.length) errors.unshift("Needs attention · retry only the affected sections with /notice.");
-  return [summary, ...errors, ...replies].join("\n");
+  const attention = errors.length ? ["Needs attention · retry only the affected sections with /notice."] : [];
+  return [summary, ...attention, ...errors, ...replies].join("\n");
 }
 
 export async function withdraw(db: D1Database, id: string, events: NoticeEvent[]) {

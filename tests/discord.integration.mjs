@@ -19,6 +19,7 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   let limited = true;
   let timetableAttempts = 0;
   const replies = new Map();
+  const exports = new Map();
   let releaseDownload;
   const slowDownload = new Promise(resolve => { releaseDownload = resolve; });
   let followupAttempts = 0;
@@ -63,8 +64,8 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
         await slowDownload;
         return new Response(sample);
       }
-      const data = await request.json();
       if (url.pathname === "/api/v10/channels/123456789012345678/messages") {
+        const data = await request.json();
         assert.equal(request.method, "POST");
         assert.equal(request.headers.get("authorization"), "Bot test-only-token");
         assert.deepEqual(data.allowed_mentions.parse, []);
@@ -82,9 +83,17 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
       }
       const token = url.pathname.split("/").at(-3);
       assert.equal(request.method, "PATCH");
-      assert.equal(token, "104");
-      followupAttempts++;
-      if (followupAttempts === 1) return Response.json({ code: 10008 }, { status: 404 });
+      if (token === "104" && ++followupAttempts === 1) {
+        return Response.json({ code: 10008 }, { status: 404 });
+      }
+      const form = await request.formData();
+      const data = JSON.parse(form.get("payload_json"));
+      const file = form.get("files[0]");
+      assert.deepEqual(data.allowed_mentions.parse, []);
+      assert.deepEqual(data.attachments, [{ id: 0, filename: "railrelay-notice.json" }]);
+      assert.equal(file.name, "railrelay-notice.json");
+      assert.equal(file.type, "application/json");
+      exports.set(token, JSON.parse(await file.text()));
       replies.get(token)?.(data.content);
       return new Response("{}");
     },
@@ -111,12 +120,19 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
       },
     });
   }
+  function deferredReplyFor(id) {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("Missing deferred Discord reply for " + id)), 5000);
+      replies.set(id, content => { clearTimeout(timeout); replies.delete(id); resolve(content); });
+    });
+  }
   async function submit(id, data, type = 5) {
+    const deferredReply = type === 5 ? deferredReplyFor(id) : undefined;
     const response = await send({ ...event, type, data, id, token: id });
     const reply = await response.json();
-    assert.equal(reply.type, 4);
+    assert.equal(reply.type, type === 5 ? 5 : 4);
     assert.equal(reply.data.flags, 64);
-    return reply.data.content;
+    return deferredReply ?? reply.data.content;
   }
   function modal(value) {
     return { custom_id: "railrelay-notice", components: [
@@ -145,6 +161,9 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   assert.equal(denied.type, 4);
   assert.equal(denied.data.flags, 64);
   assert.match(await submit("107", modal("Unexpected notice layout")), /Include a five-digit train number/);
+  assert.equal(exports.get("107").text, "Unexpected notice layout");
+  assert.deepEqual(exports.get("107").notices, []);
+  assert.match(exports.get("107").errors[0], /five-digit train number/);
   assert.match(await submit("101", modal(text)), /1 published/);
   assert.equal(followupAttempts, 0);
   assert.equal((await feed("date=2027-01-06&q=12218"))[0].change, "+30 min");
@@ -158,13 +177,11 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
     resolved: { attachments: { "11": { filename: "notice.txt", size: sample.length, url: "https://cdn.discordapp.com/example.txt" } } },
   } });
   assert.deepEqual(await deferred.json(), { type: 5, data: { flags: 64 } });
-  const deferredReply = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error("Missing deferred Discord reply")), 5000);
-    replies.set("104", content => { clearTimeout(timeout); resolve(content); });
-  });
+  const deferredReply = deferredReplyFor("104");
   releaseDownload();
   assert.match(await deferredReply, /1 published/);
   assert.equal(followupAttempts, 2);
+  assert.equal(exports.get("104").text, sample);
   assert.equal((await feed("q=06081"))[0].number, "06081");
   assert.match(await submit("105", { name: "withdraw", options: [{ name: "id", value: "101-0" }] }, 2), /withdrawn/);
   assert.equal((await feed("id=101-0")).length, 0);
@@ -265,6 +282,19 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   assert.match(await submit("119", modal(reschedule)), /1 published/);
   assert.equal((await feed("q=22656&date=2026-12-18"))[0].change, "05:00 → 10:00");
   assert.equal((await feed("q=22655&date=2026-12-18")).length, 0);
+  const kerala = await readFile(new URL("./fixtures/kerala-reschedule.txt", import.meta.url), "utf8");
+  assert.match(await submit("128", modal(kerala)), /1 published/);
+  const keralaExport = exports.get("128");
+  assert.equal(keralaExport.schemaVersion, 1);
+  assert.equal(keralaExport.text, kerala);
+  assert.deepEqual(keralaExport.errors, []);
+  assert.deepEqual(keralaExport.notices.map(notice => notice.number), ["12626"]);
+  const [keralaNotice] = await feed("q=12626&date=2026-12-21");
+  assert.equal(keralaNotice.change, "20:10 → 23:00");
+  assert.equal(keralaNotice.impact, "Leaves 170 min later");
+  assert.equal(keralaNotice.to, "Thiruvananthapuram Central");
+  assert.match(keralaNotice.reason, /pairing train - 12625/);
+  assert.equal((await feed("q=12625&date=2026-12-21")).length, 0);
   assert.match(await submit("120", modal(christmas)), /2 published/);
   assert.equal((await feed("q=06265&date=2026-12-21"))[0].stops.length, 20);
   assert.equal((await feed("q=06266&date=2026-12-22"))[0].stops.at(-1).arrival.day, 2);

@@ -81,7 +81,7 @@ function parseDates(value: string): Pick<Notice, "dates" | "rangeEnd"> {
   return { dates: [...dates].sort() };
 }
 
-const statedDelay = /\b(?:delayed|regulated|delay|regulation)(?: en\s?route)?(?: (?:by|for|of)| *[:\-])? +(\d+) *(hours?|hrs?|minutes?|mins?)\b(?: (?:and )?(\d+) *(?:minutes?|mins?))?/i;
+const statedDelay = /\b(?:delayed|regulated|delay|regulation)(?: en\s?route)?(?: (?:by|for|of)| *[:\-])? +(\d+) *(hours?|hrs?|minutes?|mins?)\b(?: *(?:(?:and|&) *)?(\d+) *(?:minutes?|mins?)\b)?/i;
 
 function delayMinutes(match: RegExpMatchArray) {
   return Number(match[1]) * (/^h/i.test(match[2]) ? 60 : 1) + Number(match[3] || 0);
@@ -218,7 +218,7 @@ function parseStationTimings(text: string): StationTimingChange[] {
 
 const effectiveLine = /^((?:effective from|with effect from|w\.?e\.?f\.?)\b[.: ]*(?:\n)?\d[^\n]*|(?:effective from|with effect from|w\.?e\.?f\.?)\b[.: ]*(?:\n)?[A-Za-z]{3,9} +\d[^\n]*)$/gim;
 
-const journeyLine = /^(?:dates? of journey|journey (?:start dates?|dates?|commencing(?: dates?)?|starting)|operating (?:dates?|days?)|effective dates?|jco|doj|dates?)\b *[:\-]? *(?:\n)?(.+)$/gim;
+const journeyLine = /^(?:dates? of journey|journey (?:start dates?|dates?|commencing(?: dates?)?|starting)|departure dates?|operating (?:dates?|days?)|effective dates?|jco|doj|dates?)\b *[:\-]? *(?:\n)?(.+)$/gim;
 
 export function sharedJourneyLine(intro: string) {
   const effective = [...intro.matchAll(effectiveLine)].map(match => match[1]);
@@ -270,7 +270,7 @@ function parseSection(number: string, route: string, text: string, intro: string
   const header = route.split(/\s+-\s+/);
   if (header.length !== 2) throw new Error("Separate the origin and destination with a dash.");
   const from = header[0].trim();
-  const service = header[1].match(/\s+(?:(?:kerala sampark kranti|weekly|humsafar|west coast|ernad|parsuram|intercity|vande bharat|executive)\s+)?(?:sf\s+|superfast\s+)?(?:express(?: special)?|passenger|memu|special|mail)\s*$/i);
+  const service = header[1].match(/\s+(?:(?:kerala sampark kranti|kerala|weekly|humsafar|west coast|ernad|parsuram|intercity|vande bharat|executive)\s+)?(?:sf\s+|superfast\s+)?(?:express(?: special)?|passenger|memu|special|mail)\s*$/i);
   let to = header[1].slice(0, service?.index).trim();
   const name = service && /sampark kranti/i.test(service[0])
     ? service[0].trim()
@@ -308,16 +308,24 @@ function parseSection(number: string, route: string, text: string, intro: string
 
   const inline = text.match(/\b(?:scheduled|due) to (?:depart|leave)\b([^\n]*?)\b(?:rescheduled|revised|postponed) (?:to (?:depart|leave)|departure)\b([^\n]*)/i);
   const scheduled = text.match(/^(?:scheduled|original|existing) (?:departure|dep\.?)(?: time)? *[:\-]? *(.+)$/im);
-  const revised = text.match(/^(?:revised|new|rescheduled) (?:departure|dep\.?)(?: time)? *[:\-]? *(.+)$/im);
+  const revised = text.match(/^(?:revised|new|rescheduled) (?:(?:departure|dep\.?)(?: time)? *[:\-]?|time *[:\-]) *(.+)$/im);
   if (scheduled || revised || inline) {
     const oldDeparture = scheduled?.[1] ?? inline?.[1];
     const newDeparture = revised?.[1] ?? inline?.[2];
-    if (!oldDeparture || !newDeparture) throw new Error("Include both scheduled and revised departures.");
-    const oldTime = clock(oldDeparture);
+    if (!newDeparture) throw new Error("Include the revised departure.");
     const newTime = clock(newDeparture);
     const stated = text.match(statedDelay);
-    let minutes = newTime.minutes - oldTime.minutes;
     const nextDay = /\bnext (?:day|morning)\b/i.test(newDeparture);
+    if (!oldDeparture) {
+      const delay = text.match(/^delay *[:\-] *[^\n]+$/im)?.[0].match(statedDelay);
+      if (!delay) throw new Error("Include the original departure or the length of the delay.");
+      const minutes = delayMinutes(delay);
+      if (minutes <= 0 || minutes > 1440) throw new Error("Check the revised time, delay and departure day.");
+      return { ...common, status: "Rescheduled", change: "Revised departure " + newTime.time + (nextDay ? " next day" : ""),
+        impact: "Leaves " + minutes + " min later" };
+    }
+    const oldTime = clock(oldDeparture);
+    let minutes = newTime.minutes - oldTime.minutes;
     if (nextDay) minutes += 1440;
     if (minutes <= 0 || minutes > 1440 || (stated && minutes !== delayMinutes(stated))) {
       throw new Error("Check the revised time, delay and departure day.");
