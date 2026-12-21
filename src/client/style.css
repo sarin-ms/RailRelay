@@ -171,6 +171,19 @@ h1 { font-size: clamp(25px, 7.6vw, 34px); font-weight: 750 }
 .day-heading time { font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: 0 }
 .day-heading time::before { content: "·"; margin-right: 8px }
 .day-cards { display: grid; gap: 11px }
+.day-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: 4px auto 0;
+  padding-inline: 12px;
+  color: var(--accent);
+  font-size: 13px;
+}
+.day-more svg { width: 16px; height: 16px }
+.day-more:hover { text-decoration: underline; text-underline-offset: 3px }
+.day-more[aria-disabled="true"] { opacity: .7; cursor: wait }
 
 [data-status="Delayed"] { --status-ink: #934b08; --status-bg: #fff1d7 }
 [data-status="Rescheduled"] { --status-ink: #2258a3; --status-bg: #e8f1ff }

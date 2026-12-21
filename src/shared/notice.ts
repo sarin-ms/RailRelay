@@ -56,6 +56,7 @@ export interface Feed {
   today: string;
   items: PublishedNotice[];
   more: boolean;
+  groups?: { key: string; more: boolean }[];
 }
 
 export interface TrainChoice {

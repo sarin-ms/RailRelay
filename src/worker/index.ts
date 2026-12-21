@@ -1,5 +1,5 @@
 import { syncReleases } from "./railway-sync.ts";
-import type { Feed, Notice } from "../shared/notice.ts";
+import type { Feed, Notice, PublishedNotice } from "../shared/notice.ts";
 import { scheduleFor } from "./schedule.ts";
 import { discord } from "./discord.ts";
 import { noticePage, sitemap, termsPage } from "./search-pages.ts";
@@ -13,6 +13,17 @@ interface Row {
   source: string;
 }
 
+const noticesPerPage = 12;
+const daysPerPage = 4;
+const noticesPerDay = 4;
+
+function publishedNotice({ id, journeyDate, archived, payload, published, source }: Row): PublishedNotice {
+  return {
+    ...JSON.parse(payload) as Notice,
+    id, journeyDate, archived: Boolean(archived), published, source,
+  };
+}
+
 async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed> {
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(new Date());
   const terms = ["withdrawn IS NULL"];
@@ -22,6 +33,11 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
   const status = params.get("status");
   const id = params.get("id");
   const scope = params.get("scope");
+  const group = id ? null : params.get("group");
+  const grouped = !id && !group && params.get("grouped") === "1";
+  if (group && group !== "ongoing" && !/^\d{4}-\d{2}-\d{2}$/.test(group)) {
+    return { today, items: [], more: false };
+  }
 
   if (id) {
     terms.push("id = ?");
@@ -54,8 +70,10 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
   const scopeFilter = !id && scope === "archive" ? "WHERE archived = 1"
     : !id && scope === "active" ? "WHERE archived = 0" : "";
   const offset = Math.max(0, Math.min(100000, Number.parseInt(params.get("offset") || "0", 10) || 0));
+  const dayOrder = "past, established, CASE WHEN NOT past THEN journeyDate END ASC, journeyDate DESC";
+  const args = [date || today, today, ...values];
   // Sort before pagination. A list can skip days, while a window remains active throughout.
-  const { results } = await db.prepare(`
+  const matchingRows = `
     WITH reference(day, today) AS (VALUES (?, ?)), matches AS (
       SELECT id, payload, published, source,
         last_date < today AND coalesce(json_extract(payload, '$.effectiveFrom'), 0) <> 1 AS archived,
@@ -69,17 +87,46 @@ async function getNotices(db: D1Database, params: URLSearchParams): Promise<Feed
           ELSE (SELECT min(value) FROM json_each(payload, '$.dates') WHERE value >= day)
         END AS journeyDate
       FROM notices, reference WHERE ${terms.join(" AND ")}
+    ), scoped AS (
+      SELECT *, CASE WHEN established THEN 'ongoing' ELSE journeyDate END AS groupKey
+      FROM matches ${scopeFilter}
     )
-    SELECT id, payload, published, source, journeyDate, archived FROM matches
-    ${scopeFilter}
-    ORDER BY past, established, CASE WHEN NOT past THEN journeyDate END ASC, journeyDate DESC,
-             published DESC, id DESC LIMIT 13 OFFSET ?
-  `).bind(date || today, today, ...values, offset).all<Row>();
+  `;
 
-  const items = results.slice(0, 12).map(({ payload, archived, ...meta }) => ({
-    ...JSON.parse(payload) as Notice, ...meta, archived: Boolean(archived),
-  }));
-  return { today, items, more: results.length > 12 };
+  if (grouped) {
+    // Rank by date before applying either limit so a busy day cannot crowd out later days.
+    const { results } = await db.prepare(`${matchingRows}, ranked AS (
+      SELECT *,
+        dense_rank() OVER (ORDER BY ${dayOrder}) AS groupRank,
+        row_number() OVER (PARTITION BY groupKey ORDER BY published DESC, id DESC) AS position,
+        count(*) OVER (PARTITION BY groupKey) AS groupSize
+      FROM scoped
+    )
+    SELECT * FROM ranked WHERE groupRank > ? AND groupRank <= ? AND position <= ?
+    ORDER BY groupRank, position
+    `).bind(...args, offset, offset + daysPerPage + 1, noticesPerDay)
+      .all<Row & { groupKey: string; groupRank: number; position: number; groupSize: number }>();
+    const visible = results.filter(row => row.groupRank <= offset + daysPerPage);
+    return {
+      today,
+      items: visible.map(publishedNotice),
+      groups: visible.filter(row => row.position === 1).map(row => ({
+        key: row.groupKey, more: row.groupSize > noticesPerDay,
+      })),
+      more: visible.length < results.length,
+    };
+  }
+
+  const before = params.get("before");
+  const beforeId = params.get("beforeId");
+  const cursor = group && before && beforeId ? [before, beforeId] : [];
+  const where = group ? "WHERE groupKey = ?" + (cursor.length ? " AND (published, id) < (?, ?)" : "") : "";
+  const { results } = await db.prepare(`${matchingRows}
+    SELECT id, payload, published, source, journeyDate, archived FROM scoped
+    ${where}
+    ORDER BY ${dayOrder}, published DESC, id DESC LIMIT ? OFFSET ?
+  `).bind(...args, ...(group ? [group, ...cursor] : []), noticesPerPage + 1, group ? 0 : offset).all<Row>();
+  return { today, items: results.slice(0, noticesPerPage).map(publishedNotice), more: results.length > noticesPerPage };
 }
 
 export default {

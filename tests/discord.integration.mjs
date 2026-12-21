@@ -356,4 +356,43 @@ test("signed Discord events publish, deduplicate, query and withdraw notices", a
   const archivedPage = await runtime.dispatchFetch(origin + "/notices/order-1");
   assert.equal(archivedPage.status, 200);
   assert.match(await archivedPage.text(), /view=archive">← Archived updates/);
+
+  // A busy date must leave room for the following days, with stable pagination within a date.
+  const groupRows = [
+    ...Array.from({ length: 20 }, () => ({ dates: [today] })),
+    ...Array.from({ length: 5 }, () => ({ dates: [day(1)] })),
+    ...[2, 3, 4, 5].map(offset => ({ dates: [day(offset)] })),
+    { dates: [day(-10)], effectiveFrom: true },
+  ];
+  await db.batch(groupRows.map((row, i) => db.prepare(
+    "INSERT INTO notices(id, payload, published, source) VALUES(?, ?, ?, ?)",
+  ).bind("group-" + i, JSON.stringify({ ...row, number: String(93000 + i), name: "GroupCheck",
+    status: "Delayed", from: "A", to: "B", change: "+30 min", impact: "Planned delay en route" }), day(i), origin)));
+
+  const groupFeed = async parameters => {
+    const response = await runtime.dispatchFetch(origin + "/api/notices?q=GroupCheck&scope=active&" + parameters);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const homePage = await groupFeed("grouped=1");
+  assert.deepEqual(homePage.groups, [
+    { key: today, more: true }, { key: day(1), more: true },
+    { key: day(2), more: false }, { key: day(3), more: false },
+  ]);
+  assert.equal(homePage.more, true);
+  assert.deepEqual(homePage.items.map(n => n.journeyDate), [0, 0, 0, 0, 1, 1, 1, 1, 2, 3].map(day));
+  const moreDays = await groupFeed("grouped=1&offset=4");
+  assert.deepEqual(moreDays.groups.map(group => group.key), [day(4), day(5), "ongoing"]);
+  assert.equal(moreDays.more, false);
+
+  const moreForDay = last => groupFeed(new URLSearchParams({
+    group: today, before: last.published, beforeId: last.id,
+  }));
+  const firstExtras = await moreForDay(homePage.items[3]);
+  assert.equal(firstExtras.items.length, 12);
+  assert.equal(firstExtras.more, true);
+  const finalExtras = await moreForDay(firstExtras.items.at(-1));
+  assert.equal(finalExtras.more, false);
+  assert.deepEqual([...homePage.items.slice(0, 4), ...firstExtras.items, ...finalExtras.items].map(n => n.id),
+    Array.from({ length: 20 }, (_, i) => "group-" + (19 - i)));
 });

@@ -226,16 +226,34 @@ let pendingSearch: number | undefined;
 let refresh: number | undefined;
 const displayed = new Map<string, string>();
 let feedDay = "";
-let currentGroup: { key: string; cards: HTMLElement } | undefined;
+let dayOffset = 0;
+let feedExpanded = false;
+
+interface DayGroup {
+  cards: HTMLElement;
+  button: HTMLButtonElement;
+  label: HTMLElement;
+  dateLabel: string;
+  last: PublishedNotice;
+  loading: boolean;
+}
+
+const dayGroups = new Map<string, DayGroup>();
 
 function placeCard(item: PublishedNotice, today: string) {
+  if (displayed.has(item.id)) return;
+  displayed.set(item.id, item.journeyDate);
+  if (item.sample) document.querySelector<HTMLElement>("#sample")!.hidden = false;
   const journey = item.journeyDate || item.dates[0];
   const ongoing = item.effectiveFrom && item.dates[0] < (journeyDate || today);
   const key = ongoing ? "ongoing" : journey;
-  if (currentGroup?.key !== key) {
-    const group = document.createElement("section");
+  let day = dayGroups.get(key);
+  if (!day) {
+    const section = document.createElement("section");
     const heading = document.createElement("h3");
     heading.className = "day-heading";
+    heading.id = "notice-heading-" + key;
+    section.setAttribute("aria-labelledby", heading.id);
     const journeyStart = new Date(journey + "T00:00:00Z");
     const tomorrow = new Date(today + "T00:00:00Z");
     tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
@@ -252,11 +270,80 @@ function placeCard(item: PublishedNotice, today: string) {
     }
     const cards = document.createElement("div");
     cards.className = "day-cards";
-    group.append(heading, cards);
-    feed.append(group);
-    currentGroup = { key, cards };
+    cards.id = "notice-cards-" + key;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "day-more";
+    button.hidden = true;
+    button.setAttribute("aria-controls", cards.id);
+    const label = document.createElement("span");
+    label.textContent = "Show more";
+    button.append(label, icon(ChevronDown));
+    section.append(heading, cards, button);
+    feed.append(section);
+    const newDay = { cards, button, label, dateLabel: ongoing ? "ongoing changes" : dateLabel(journey, true), last: item, loading: false };
+    button.setAttribute("aria-label", "Show more updates for " + newDay.dateLabel);
+    button.onclick = () => loadMoreForDay(key, newDay);
+    dayGroups.set(key, newDay);
+    day = newDay;
   }
-  currentGroup.cards.append(renderCard(item));
+  const article = renderCard(item);
+  day.cards.append(article);
+  day.last = item;
+  return article;
+}
+
+function updatePagination(result: Feed) {
+  more.hidden = !result.more;
+  more.querySelector("span")!.textContent = result.groups ? "Show more days" : "Show more updates";
+  for (const group of result.groups ?? []) {
+    const day = dayGroups.get(group.key);
+    if (day) day.button.hidden = !group.more;
+  }
+}
+
+async function loadMoreForDay(key: string, day: DayGroup) {
+  if (!request || day.loading || pendingSearch !== undefined) return;
+  const { signal } = request;
+  const params = currentFilters();
+  if (!journeyDate) params.set("scope", "active");
+  params.set("group", key);
+  params.set("before", day.last.published);
+  params.set("beforeId", day.last.id);
+  day.loading = true;
+  day.button.setAttribute("aria-disabled", "true");
+  day.label.textContent = "Loading…";
+  day.button.setAttribute("aria-label", "Loading updates for " + day.dateLabel);
+  feedExpanded = true;
+  let retry = false;
+  try {
+    const response = await fetch("/api/notices?" + params, { signal });
+    if (!response.ok) throw new Error();
+    const result: Feed = await response.json();
+    if (signal.aborted) return;
+    if (result.today !== feedDay) {
+      load();
+      return;
+    }
+    let first: HTMLElement | undefined;
+    for (const item of result.items) {
+      const article = placeCard(item, result.today);
+      first ??= article;
+    }
+    if (document.activeElement === day.button) {
+      const target = first ?? (!result.more ? day.cards.lastElementChild : undefined);
+      target?.querySelector("a")?.focus();
+    }
+    day.button.hidden = !result.more;
+    setFeedback("");
+  } catch {
+    retry = !signal.aborted;
+  } finally {
+    day.loading = false;
+    day.button.removeAttribute("aria-disabled");
+    day.label.textContent = retry ? "Try again" : "Show more";
+    day.button.setAttribute("aria-label", (retry ? "Retry loading updates for " : "Show more updates for ") + day.dateLabel);
+  }
 }
 
 function setFeedback(message: string, action?: string) {
@@ -282,7 +369,9 @@ function currentFilters() {
 function clearFeed() {
   clearSchedule();
   displayed.clear();
-  currentGroup = undefined;
+  dayGroups.clear();
+  dayOffset = 0;
+  feedExpanded = false;
   feed.replaceChildren();
   document.querySelector<HTMLElement>("#sample")!.hidden = true;
 }
@@ -290,7 +379,7 @@ function clearFeed() {
 function scheduleRefresh() {
   clearTimeout(refresh);
   refresh = window.setTimeout(() => {
-    if (document.hidden || document.querySelector("dialog[open]") || feed.contains(document.activeElement) ||
+    if (feedExpanded || document.hidden || document.querySelector("dialog[open]") || feed.contains(document.activeElement) ||
         pendingSearch !== undefined || location.search.includes("id=")) {
       scheduleRefresh();
     } else {
@@ -323,7 +412,10 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
   }
   // A date search from the main feed can also find archived notices for that day.
   if (archivedView) params.set("scope", "archive");
-  else if (!journeyDate) params.set("scope", "active");
+  else {
+    params.set("grouped", "1");
+    if (!journeyDate) params.set("scope", "active");
+  }
   document.querySelector("#dateLabel")!.textContent = journeyDate ? dateLabel(journeyDate) : "Any date";
   dateButton.classList.toggle("is-filtered", Boolean(journeyDate));
   dateButton.setAttribute("aria-label", journeyDate ? "Journey start date, " + dateLabel(journeyDate, true) : "Journey start date, any date");
@@ -333,7 +425,7 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
     filter.querySelector(".selected-icon")?.toggleAttribute("hidden", !pressed);
   }
   if (mode === "append") {
-    params.set("offset", String(displayed.size));
+    params.set("offset", String(dayOffset || displayed.size));
   } else if (mode === "first") {
     clearFeed();
     setFeedback("Loading notices…");
@@ -344,20 +436,24 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
     if (!response.ok) throw new Error();
     const result: Feed = await response.json();
     if (signal.aborted) return;
+    if (mode === "append" && feedDay !== result.today) {
+      load();
+      return;
+    }
     if (mode === "refresh") {
       const ids = [...displayed.keys()];
       if (feedDay === result.today && result.items.length === ids.length &&
-          result.items.every((item, i) => item.id === ids[i] && displayed.get(item.id) === item.journeyDate)) return;
+          result.items.every((item, i) => item.id === ids[i] && displayed.get(item.id) === item.journeyDate)) {
+        updatePagination(result);
+        return;
+      }
       clearFeed();
     }
     feedDay = result.today;
-    for (const item of result.items) {
-      if (displayed.has(item.id)) continue;
-      displayed.set(item.id, item.journeyDate);
-      if (item.sample) document.querySelector<HTMLElement>("#sample")!.hidden = false;
-      placeCard(item, result.today);
-    }
-    more.hidden = !result.more;
+    for (const item of result.items) placeCard(item, result.today);
+    dayOffset += result.groups?.length ?? 0;
+    if (mode === "append" && result.groups) feedExpanded = true;
+    updatePagination(result);
     const term = params.get("q") ?? "";
     const pastOnly = !journeyDate && result.items.every(item => item.journeyDate < result.today);
     const exact = /^\d{5}$/.test(term);
