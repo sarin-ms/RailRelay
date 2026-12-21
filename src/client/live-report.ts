@@ -23,6 +23,28 @@ export function isoTimestamp(value: unknown) {
   return Number.isFinite(timestamp) ? timestamp : undefined;
 }
 
+function scheduledArrival(data: Record<string, unknown>, station: string | undefined, ended: boolean) {
+  if (!Array.isArray(data.days_schedule)) return;
+  const origin = stationCode(data.source_station);
+  const next = stationCode(record(data.pitstop_next_to_curstn)?.station_code);
+  const destination = stationCode(data.destination_station);
+  const route = data.days_schedule.flatMap(value => {
+    const stop = record(value);
+    const code = stationCode(stop?.station_code);
+    if (!code) return [];
+    const arrival = stop?.stops === true && code !== origin && stop.sno !== 0 &&
+      typeof stop.sch_arrival_time === "string" && /^\d{1,2}:\d{2}(?::\d{2})?$/.test(stop.sch_arrival_time);
+    return [{ code, arrival }];
+  });
+  const current = route.findIndex(stop => stop.code === station);
+  if (current >= 0 && route[current].arrival) return route[current].code;
+  if (ended) return route.find(stop => stop.arrival && stop.code === destination)?.code;
+  // Loko identifies the following stop even when the pass-through is absent from the live route.
+  const upcoming = current >= 0 ? current + 1 : route.findIndex(stop => stop.code === next);
+  if (upcoming < 0) return;
+  return route.slice(upcoming).find(stop => stop.arrival)?.code;
+}
+
 export function readLiveReport(value: unknown) {
   const root = record(value);
   if (!root || root.success === false) return;
@@ -43,6 +65,7 @@ export function readLiveReport(value: unknown) {
     state: status, label: statusNames[status], station, delay, departureReported,
     updated: isoTimestamp(data.lastUpdateIsoDate),
     day: validJourneyDate(day) ? day : undefined,
+    arrivalStation: scheduledArrival(data, station, status === "end"),
   };
 }
 

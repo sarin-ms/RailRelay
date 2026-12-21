@@ -1,7 +1,7 @@
 import { recentTrafficStation, trafficClues, weekdayDelays } from "./live-context-data.ts";
-import { stationCode, type readLiveReport } from "./live-report.ts";
+import { record, stationCode, type readLiveReport } from "./live-report.ts";
+import { lokoOrigin, type stationLabels } from "./live-stations.ts";
 
-const loko = "https://lokox.devh.in";
 const minute = 60_000;
 type LiveReport = NonNullable<ReturnType<typeof readLiveReport>>;
 
@@ -11,13 +11,13 @@ function detail(tag: "strong" | "p" | "small", text: string) {
   return element;
 }
 
-export function liveContext(dialog: HTMLDialogElement) {
+export function liveContext(dialog: HTMLDialogElement, stations: ReturnType<typeof stationLabels>) {
   const panel = dialog.querySelector<HTMLElement>("#liveContext")!;
   const trafficButton = dialog.querySelector<HTMLButtonElement>("#liveTraffic")!;
   const historyButton = dialog.querySelector<HTMLButtonElement>("#liveHistory")!;
   const trafficResult = dialog.querySelector<HTMLElement>("#liveTrafficResult")!;
   const historyResult = dialog.querySelector<HTMLElement>("#liveHistoryResult")!;
-  let run: { number: string; day: string; report: LiveReport; station: string; signal: AbortSignal } | undefined;
+  let run: { number: string; day: string; report: LiveReport; signal: AbortSignal } | undefined;
   let request: AbortController | undefined;
   let map: { data: unknown; fetched: number } | undefined;
   let history: { key: string; data: unknown; fetched: number } | undefined;
@@ -34,16 +34,16 @@ export function liveContext(dialog: HTMLDialogElement) {
 
   function show(number: string, day: string, report: LiveReport) {
     const station = stationCode(report.station);
-    if (!station || (report.state !== "running" && report.state !== "end")) return;
+    if ((!station && !report.arrivalStation) || (report.state !== "running" && report.state !== "end")) return;
     request = new AbortController();
-    run = { number, day, report, station, signal: request.signal };
-    trafficButton.hidden = report.state !== "running";
+    run = { number, day, report, signal: request.signal };
+    trafficButton.hidden = report.state !== "running" || !station;
     panel.hidden = false;
   }
 
   async function fetchLoko(path: string, signal: AbortSignal): Promise<unknown> {
     if (Date.now() < rateLimitedUntil) throw new Error();
-    const response = await fetch(loko + path, {
+    const response = await fetch(lokoOrigin + path, {
       credentials: "omit", signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
     });
     if (response.status === 429) {
@@ -80,7 +80,9 @@ export function liveContext(dialog: HTMLDialogElement) {
         trafficResult.textContent = "Loko doesn’t have enough recent movement data to compare trains on this section.";
         return;
       }
-      trafficResult.replaceChildren(detail("strong", clues.from + " → " + clues.to));
+      const sectionLabel = () => stations.format(clues.from) + " → " + stations.format(clues.to);
+      const section = detail("strong", sectionLabel());
+      trafficResult.replaceChildren(section);
       if (clues.opposite) {
         trafficResult.append(detail("p", "Possible crossing · Train " + clues.opposite.train +
           " was reported on this section in the opposite direction."));
@@ -93,6 +95,8 @@ export function liveContext(dialog: HTMLDialogElement) {
         trafficResult.append(detail("p", "No recent movement report suggests a crossing or a train ahead here."));
       }
       trafficResult.append(detail("small", "These are possible explanations from movement reports. The reason for the halt remains unconfirmed."));
+      await stations.resolve([clues.from, clues.to], signal);
+      if (!signal.aborted) section.textContent = sectionLabel();
     } catch {
       if (!signal.aborted) unavailable(trafficResult, "Couldn’t load nearby trains.");
     } finally {
@@ -102,7 +106,12 @@ export function liveContext(dialog: HTMLDialogElement) {
 
   historyButton.onclick = async () => {
     if (!run || historyButton.disabled) return;
-    const { number, day, report, station, signal } = run;
+    const { number, day, report, signal } = run;
+    const station = report.arrivalStation;
+    if (!station) {
+      historyResult.textContent = "Loko couldn’t identify a scheduled arrival near the last reported position.";
+      return;
+    }
     historyButton.disabled = true;
     historyResult.textContent = "Checking recorded arrival delays…";
     try {
@@ -117,11 +126,16 @@ export function liveContext(dialog: HTMLDialogElement) {
       const threshold = reportedDelay || 15;
       const summary = weekdayDelays(history.data, number, station, day, threshold);
       if (!summary) {
-        historyResult.textContent = "Loko returned no usable arrival history for " + station + ".";
+        await stations.resolve([station], signal);
+        if (!signal.aborted) historyResult.textContent = "Loko returned no usable arrival history for " + stations.format(station) + ".";
         return;
       }
       const { weekday, same, others } = summary;
-      historyResult.replaceChildren(detail("strong", station + " arrivals · " + weekday + " starts"));
+      const label = stations.format(station, record(history.data)?.station_name);
+      historyResult.replaceChildren(detail("strong", label + " arrivals · " + weekday + " starts"));
+      if (station !== report.station) {
+        historyResult.append(detail("small", report.state === "end" ? "Scheduled destination" : "Next scheduled stop"));
+      }
       if (same.count === 0) {
         historyResult.append(detail("p", "No arrivals were recorded for " + weekday + " starts in the previous 90 days."));
       } else if (same.count < 4) {

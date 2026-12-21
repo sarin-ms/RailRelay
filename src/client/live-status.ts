@@ -1,10 +1,11 @@
 import { validJourneyDate } from "./calendar.ts";
 import { railwayReasons, readLiveReport } from "./live-report.ts";
 import { liveContext } from "./live-context.ts";
+import { lokoOrigin, stationLabels } from "./live-stations.ts";
 import type { Feed } from "../shared/notice.ts";
 import { dateLabel } from "../shared/site.ts";
 
-const endpoint = "https://lokox.devh.in/api/v1/train/live/status";
+const endpoint = lokoOrigin + "/api/v1/train/live/status";
 const cacheMs = 60000;
 const indiaDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" });
 const indiaTime = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
@@ -22,7 +23,8 @@ export function liveStatus() {
   const result = dialog.querySelector<HTMLElement>("#liveResult")!;
   const bulletins = dialog.querySelector<HTMLElement>("#liveBulletins")!;
   const reasons = dialog.querySelector<HTMLElement>("#liveReasons")!;
-  const context = liveContext(dialog);
+  const stations = stationLabels();
+  const context = liveContext(dialog, stations);
   const cache = new Map<string, { checked: number; report: ReturnType<typeof readLiveReport> }>();
   let rateLimitedUntil = 0;
   let train = "";
@@ -103,8 +105,11 @@ export function liveStatus() {
       result.replaceChildren(heading);
       if (station && (state === "running" || state === "end")) {
         const location = document.createElement("p");
-        location.textContent = "Last reported station · " + station;
+        location.textContent = "Last reported station · " + stations.format(station);
         result.append(location);
+        void stations.resolve([station], signal).then(() => {
+          if (!signal.aborted) location.textContent = "Last reported station · " + stations.format(station);
+        });
         if (state === "running" && departureReported === false) {
           const departure = document.createElement("p");
           departure.textContent = "Departure from this station hasn’t been reported yet.";
