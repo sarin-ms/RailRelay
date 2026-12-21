@@ -322,9 +322,31 @@ footer svg, .sheet a svg { width: 15px; height: 15px }
 .live-bulletins li a { margin-top: 3px; display: inline-block }
 .live-context-actions { display: flex; flex-wrap: wrap; gap: 6px }
 .live-context-actions button:disabled { opacity: .65; cursor: wait }
+.live-context-actions button[aria-expanded="true"] { background: var(--tint); color: var(--accent) }
 .live-context-result { display: grid; gap: 5px; padding: 10px; border-radius: 10px; background: var(--paper) }
 .live-context-result:empty { display: none }
 .live-context-result small { color: var(--muted) }
+.live-history-panel, .live-history-field { display: grid; gap: 8px; min-width: 0 }
+.live-history-field label { font-weight: 650 }
+.live-history-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+}
+.live-history-field small { color: var(--muted) }
+.live-history-field small:empty { display: none }
+.live-history-metrics { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 115px), 1fr)) }
+.live-history-metric { padding: 8px; border-radius: 8px; background: var(--white) }
+.live-history-metric dt { font-size: 12px }
+.live-history-metric strong { display: block; color: var(--ink); font-variant-numeric: tabular-nums }
+#liveHistoryRetry { justify-self: start }
 .live-sources { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13px }
 .live-sources a { display: inline-flex; align-items: center; gap: 3px; min-height: 36px }
 .sheet::backdrop { background: #06172958; backdrop-filter: blur(4px) }

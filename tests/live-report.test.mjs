@@ -8,7 +8,8 @@ test("a recent station and a missing departure report remain distinct from a con
     departed: true, departedCurStn: false, lastUpdateIsoDate: "2026-12-21T12:42:00+05:30", start_date: "21-12-2026",
   }), {
     state: "running", label: "Running", station: "SRR", delay: 23,
-    departureReported: false, updated: Date.parse("2026-12-21T07:12:00Z"), day: "2026-12-21", arrivalStation: undefined,
+    departureReported: false, updated: Date.parse("2026-12-21T07:12:00Z"), day: "2026-12-21",
+    arrivalStation: undefined, nextStation: undefined, stops: [],
   });
   const limited = readLiveReport({data: {running_status: "running", delay: -1, lastUpdateIsoDate: "12:42"}});
   assert.equal(limited.delay, undefined);
@@ -44,7 +45,11 @@ test("a pass-through uses the next scheduled arrival and never queries the origi
     running_status: "running", source_station: "CLT", destination_station: "TVC", days_schedule: timetable,
   };
   assert.equal(readLiveReport({...run, curStn: "TIR"}).arrivalStation, "TIR");
-  assert.equal(readLiveReport({...run, curStn: "KN"}).arrivalStation, "TIR");
+  const passing = readLiveReport({...run, curStn: "KN"});
+  assert.equal(passing.arrivalStation, "TIR");
+  assert.deepEqual(passing.stops, [
+    {code: "CLT", arrival: false}, {code: "TIR", arrival: true}, {code: "TVC", arrival: true},
+  ]);
   assert.equal(readLiveReport({...run, curStn: "CLT"}).arrivalStation, "TIR");
   assert.equal(readLiveReport({
     ...run, curStn: "VLI", days_schedule: timetable.filter(stop => stop.station_code !== "VLI"),
@@ -52,4 +57,5 @@ test("a pass-through uses the next scheduled arrival and never queries the origi
   }).arrivalStation, "TIR");
   assert.equal(readLiveReport({...run, curStn: "UNKNOWN"}).arrivalStation, undefined);
   assert.equal(readLiveReport({...run, running_status: "end", curStn: "UNKNOWN"}).arrivalStation, "TVC");
+  assert.equal(readLiveReport({...run, running_status: "not_started"}).arrivalStation, "TIR");
 });

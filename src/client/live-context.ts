@@ -1,5 +1,6 @@
-import { recentTrafficStation, trafficClues, weekdayDelays } from "./live-context-data.ts";
-import { record, stationCode, type readLiveReport } from "./live-report.ts";
+import { recentTrafficStation, trafficClues } from "./live-context-data.ts";
+import { stationCode, type readLiveReport } from "./live-report.ts";
+import { liveHistory } from "./live-history.ts";
 import { lokoOrigin, type stationLabels } from "./live-stations.ts";
 
 const minute = 60_000;
@@ -14,37 +15,37 @@ function detail(tag: "strong" | "p" | "small", text: string) {
 export function liveContext(dialog: HTMLDialogElement, stations: ReturnType<typeof stationLabels>) {
   const panel = dialog.querySelector<HTMLElement>("#liveContext")!;
   const trafficButton = dialog.querySelector<HTMLButtonElement>("#liveTraffic")!;
-  const historyButton = dialog.querySelector<HTMLButtonElement>("#liveHistory")!;
   const trafficResult = dialog.querySelector<HTMLElement>("#liveTrafficResult")!;
-  const historyResult = dialog.querySelector<HTMLElement>("#liveHistoryResult")!;
+  const history = liveHistory(dialog, stations, fetchLoko, unavailable);
   let run: { number: string; day: string; report: LiveReport; signal: AbortSignal } | undefined;
   let request: AbortController | undefined;
   let map: { data: unknown; fetched: number } | undefined;
-  let history: { key: string; data: unknown; fetched: number } | undefined;
   let rateLimitedUntil = 0;
 
   function reset() {
     request?.abort();
+    history.reset();
     run = undefined;
     panel.hidden = true;
-    trafficButton.disabled = historyButton.disabled = false;
+    trafficButton.disabled = false;
     trafficResult.replaceChildren();
-    historyResult.replaceChildren();
   }
 
   function show(number: string, day: string, report: LiveReport) {
     const station = stationCode(report.station);
-    if ((!station && !report.arrivalStation) || (report.state !== "running" && report.state !== "end")) return;
+    if (report.state === "cancelled") return;
     request = new AbortController();
     run = { number, day, report, signal: request.signal };
+    history.show(run);
     trafficButton.hidden = report.state !== "running" || !station;
     panel.hidden = false;
   }
 
-  async function fetchLoko(path: string, signal: AbortSignal): Promise<unknown> {
+  async function fetchLoko(path: string, signal: AbortSignal, body?: { train: string }): Promise<unknown> {
     if (Date.now() < rateLimitedUntil) throw new Error();
     const response = await fetch(lokoOrigin + path, {
       credentials: "omit", signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+      ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     });
     if (response.status === 429) {
       rateLimitedUntil = Date.now() + minute;
@@ -101,66 +102,6 @@ export function liveContext(dialog: HTMLDialogElement, stations: ReturnType<type
       if (!signal.aborted) unavailable(trafficResult, "Couldn’t load nearby trains.");
     } finally {
       if (!signal.aborted) trafficButton.disabled = false;
-    }
-  };
-
-  historyButton.onclick = async () => {
-    if (!run || historyButton.disabled) return;
-    const { number, day, report, signal } = run;
-    const station = report.arrivalStation;
-    if (!station) {
-      historyResult.textContent = "Loko couldn’t identify a scheduled arrival near the last reported position.";
-      return;
-    }
-    historyButton.disabled = true;
-    historyResult.textContent = "Checking recorded arrival delays…";
-    try {
-      const key = number + "/" + station;
-      if (history?.key !== key || Date.now() - history.fetched >= 15 * minute) {
-        const params = new URLSearchParams({ duration: "3m", station_code: station });
-        const data = await fetchLoko("/api/v1/train/" + number + "/delays?" + params, signal);
-        if (signal.aborted) return;
-        history = { key, data, fetched: Date.now() };
-      }
-      const reportedDelay = report.state === "running" ? report.delay : undefined;
-      const threshold = reportedDelay || 15;
-      const summary = weekdayDelays(history.data, number, station, day, threshold);
-      if (!summary) {
-        await stations.resolve([station], signal);
-        if (!signal.aborted) historyResult.textContent = "Loko returned no usable arrival history for " + stations.format(station) + ".";
-        return;
-      }
-      const { weekday, same, others } = summary;
-      const label = stations.format(station, record(history.data)?.station_name);
-      historyResult.replaceChildren(detail("strong", label + " arrivals · " + weekday + " starts"));
-      if (station !== report.station) {
-        historyResult.append(detail("small", report.state === "end" ? "Scheduled destination" : "Next scheduled stop"));
-      }
-      if (same.count === 0) {
-        historyResult.append(detail("p", "No arrivals were recorded for " + weekday + " starts in the previous 90 days."));
-      } else if (same.count < 4) {
-        const samples = same.count === 1 ? "1 recorded arrival" : same.count + " recorded arrivals";
-        historyResult.append(detail("p", "Only " + samples + " in the previous 90 days. There’s too little data to judge a pattern."));
-      } else {
-        historyResult.append(detail("p", same.late + " of " + same.count + " recorded arrivals were at least " +
-          threshold + " min late. The median delay was " + same.median + " min."));
-        if (others.count >= 4) {
-          historyResult.append(detail("p", "On other weekdays, " + others.late + " of " + others.count +
-            " were at least " + threshold + " min late. The median delay was " + others.median + " min."));
-        }
-        historyResult.append(detail("small", (reportedDelay ? "Compared with the currently reported delay. " : "") +
-          "Recorded arrivals from the previous 90 days, grouped by the train’s journey start weekday."));
-      }
-      const source = document.createElement("a");
-      source.href = "https://loko.devh.in/train/delay/" + number + "/" + station + "/";
-      source.target = "_blank";
-      source.rel = "noopener";
-      source.textContent = "View arrival records on Loko";
-      historyResult.append(source);
-    } catch {
-      if (!signal.aborted) unavailable(historyResult, "Couldn’t load weekday history.");
-    } finally {
-      if (!signal.aborted) historyButton.disabled = false;
     }
   };
 

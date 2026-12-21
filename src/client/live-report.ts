@@ -23,26 +23,39 @@ export function isoTimestamp(value: unknown) {
   return Number.isFinite(timestamp) ? timestamp : undefined;
 }
 
-function scheduledArrival(data: Record<string, unknown>, station: string | undefined, ended: boolean) {
-  if (!Array.isArray(data.days_schedule)) return;
+export interface ScheduledStop {
+  code: string;
+  arrival: boolean;
+}
+
+function journeyStops(data: Record<string, unknown>, station: string | undefined, state: keyof typeof statusNames) {
   const origin = stationCode(data.source_station);
   const next = stationCode(record(data.pitstop_next_to_curstn)?.station_code);
   const destination = stationCode(data.destination_station);
-  const route = data.days_schedule.flatMap(value => {
+  const schedule: unknown[] = Array.isArray(data.days_schedule) ? data.days_schedule : [];
+  const route = schedule.flatMap(value => {
     const stop = record(value);
     const code = stationCode(stop?.station_code);
     if (!code) return [];
-    const arrival = stop?.stops === true && code !== origin && stop.sno !== 0 &&
+    const scheduled = stop?.stops === true;
+    const arrival = scheduled && code !== origin && stop.sno !== 0 &&
       typeof stop.sch_arrival_time === "string" && /^\d{1,2}:\d{2}(?::\d{2})?$/.test(stop.sch_arrival_time);
-    return [{ code, arrival }];
+    return [{ code, scheduled, arrival }];
   });
+  const unique = new Map<string, ScheduledStop>();
+  for (const { code, scheduled, arrival } of route) {
+    if (scheduled && (!unique.has(code) || arrival)) unique.set(code, { code, arrival });
+  }
+  const stops = [...unique.values()];
   const current = route.findIndex(stop => stop.code === station);
-  if (current >= 0 && route[current].arrival) return route[current].code;
-  if (ended) return route.find(stop => stop.arrival && stop.code === destination)?.code;
   // Loko identifies the following stop even when the pass-through is absent from the live route.
   const upcoming = current >= 0 ? current + 1 : route.findIndex(stop => stop.code === next);
-  if (upcoming < 0) return;
-  return route.slice(upcoming).find(stop => stop.arrival)?.code;
+  let arrivalStation: string | undefined;
+  if (current >= 0 && route[current].arrival) arrivalStation = route[current].code;
+  else if (state === "end") arrivalStation = stops.find(stop => stop.arrival && stop.code === destination)?.code;
+  else if (upcoming >= 0) arrivalStation = route.slice(upcoming).find(stop => stop.arrival)?.code;
+  else if (state === "not_started") arrivalStation = stops.find(stop => stop.arrival)?.code;
+  return { stops, arrivalStation, nextStation: next };
 }
 
 export function readLiveReport(value: unknown) {
@@ -65,7 +78,7 @@ export function readLiveReport(value: unknown) {
     state: status, label: statusNames[status], station, delay, departureReported,
     updated: isoTimestamp(data.lastUpdateIsoDate),
     day: validJourneyDate(day) ? day : undefined,
-    arrivalStation: scheduledArrival(data, station, status === "end"),
+    ...journeyStops(data, station, status),
   };
 }
 
