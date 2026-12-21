@@ -1,5 +1,6 @@
 import { validJourneyDate } from "./calendar.ts";
 import { railwayReasons, readLiveReport } from "./live-report.ts";
+import { liveContext } from "./live-context.ts";
 import type { Feed } from "../shared/notice.ts";
 import { dateLabel } from "../shared/site.ts";
 
@@ -21,6 +22,7 @@ export function liveStatus() {
   const result = dialog.querySelector<HTMLElement>("#liveResult")!;
   const bulletins = dialog.querySelector<HTMLElement>("#liveBulletins")!;
   const reasons = dialog.querySelector<HTMLElement>("#liveReasons")!;
+  const context = liveContext(dialog);
   const cache = new Map<string, { checked: number; report: ReturnType<typeof readLiveReport> }>();
   let rateLimitedUntil = 0;
   let train = "";
@@ -28,6 +30,7 @@ export function liveStatus() {
 
   function reset() {
     current?.abort();
+    context.reset();
     result.replaceChildren();
     bulletins.hidden = true;
     reasons.replaceChildren();
@@ -85,7 +88,7 @@ export function liveStatus() {
         entry = { checked: Date.now(), report };
         cache.set(key, entry);
       }
-      if (!entry.report) {
+      if (!entry.report || (entry.report.day && entry.report.day !== day)) {
         result.textContent = "No live report for this date. Check the journey start date or try NTES.";
         return;
       }
@@ -109,6 +112,7 @@ export function liveStatus() {
         }
       }
       result.append(checked);
+      context.show(number, day, entry.report);
     } catch {
       if (!signal.aborted) result.textContent = "Live status is unavailable. Try again or check NTES.";
     }
@@ -152,6 +156,7 @@ export function liveStatus() {
     const day = date.value;
     if (!train || !validJourneyDate(day) || day > todayInIndia() || check.disabled) return;
     current?.abort();
+    context.reset();
     current = new AbortController();
     const { signal } = current;
     check.disabled = true;

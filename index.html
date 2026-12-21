@@ -102,6 +102,15 @@
           <h3 id="live-bulletins-title">Railway bulletins for this journey</h3>
           <div id="liveReasons" aria-live="polite"></div>
         </section>
+          <section id="liveContext" class="live-bulletins" aria-labelledby="live-context-title" hidden>
+            <h3 id="live-context-title">Running context</h3>
+            <div class="live-context-actions">
+              <button type="button" class="action" id="liveTraffic" aria-controls="liveTrafficResult" hidden>Nearby trains</button>
+              <button type="button" class="action" id="liveHistory" aria-controls="liveHistoryResult">Weekday history</button>
+            </div>
+            <div class="live-context-result" id="liveTrafficResult" role="status"></div>
+            <div class="live-context-result" id="liveHistoryResult" role="status"></div>
+          </section>
         <div class="live-sources">
           <a href="https://loko.devh.in/" target="_blank" rel="noopener">Live data by Loko <i data-icon="external"></i></a>
           <a href="https://enquiry.indianrail.gov.in/ntes/" target="_blank" rel="noopener">Check NTES <i data-icon="external"></i></a>

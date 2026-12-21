@@ -1,4 +1,5 @@
 import type { PublishedNotice } from "../shared/notice.ts";
+import { validJourneyDate } from "./calendar.ts";
 
 const statusNames = {
   running: "Running",
@@ -7,9 +8,19 @@ const statusNames = {
   cancelled: "Cancelled",
 } as const;
 
-function record(value: unknown): Record<string, unknown> | undefined {
+export function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown> : undefined;
+}
+
+export function stationCode(value: unknown) {
+  return typeof value === "string" && /^[A-Z][A-Z0-9]{1,6}$/.test(value) ? value : undefined;
+}
+
+export function isoTimestamp(value: unknown) {
+  if (typeof value !== "string" || !/T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:?\d{2})$/.test(value)) return;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? timestamp : undefined;
 }
 
 export function readLiveReport(value: unknown) {
@@ -24,13 +35,14 @@ export function readLiveReport(value: unknown) {
   const delay = typeof data.delay === "number" && Number.isSafeInteger(data.delay) && data.delay >= 0
     ? data.delay : undefined;
   const departureReported = typeof data.departedCurStn === "boolean" ? data.departedCurStn : undefined;
-  const updated = typeof data.lastUpdateIsoDate === "string" &&
-    /T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:?\d{2})$/.test(data.lastUpdateIsoDate)
-    ? Date.parse(data.lastUpdateIsoDate) : NaN;
+  const reportedDay = typeof data.start_date === "string" ? data.start_date : "";
+  const parts = /^(\d{2})-(\d{2})-(\d{4})$/.exec(reportedDay);
+  const day = parts ? [parts[3], parts[2], parts[1]].join("-") : reportedDay;
   const status = state as keyof typeof statusNames;
   return {
     state: status, label: statusNames[status], station, delay, departureReported,
-    updated: Number.isFinite(updated) ? updated : undefined,
+    updated: isoTimestamp(data.lastUpdateIsoDate),
+    day: validJourneyDate(day) ? day : undefined,
   };
 }
 

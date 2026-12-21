@@ -5,10 +5,10 @@ import { railwayReasons, readLiveReport } from "../src/client/live-report.ts";
 test("a recent station and a missing departure report remain distinct from a confirmed stop", () => {
   assert.deepEqual(readLiveReport({
     running_status: "running", curStn: "SRR", delay: 23,
-    departed: true, departedCurStn: false, lastUpdateIsoDate: "2026-12-21T12:42:00+05:30",
+    departed: true, departedCurStn: false, lastUpdateIsoDate: "2026-12-21T12:42:00+05:30", start_date: "21-12-2026",
   }), {
     state: "running", label: "Running", station: "SRR", delay: 23,
-    departureReported: false, updated: Date.parse("2026-12-21T07:12:00Z"),
+    departureReported: false, updated: Date.parse("2026-12-21T07:12:00Z"), day: "2026-12-21",
   });
   const limited = readLiveReport({data: {running_status: "running", delay: -1, lastUpdateIsoDate: "12:42"}});
   assert.equal(limited.delay, undefined);
