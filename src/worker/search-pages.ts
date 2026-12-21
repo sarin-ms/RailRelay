@@ -17,6 +17,8 @@ function noticeContent(item: PublishedNotice) {
     '<p>' + escapeHtml(item.status) + " · Train " + escapeHtml(item.number) + (item.archived ? " · Archived" : "") + '</p>' +
     '<h1>' + escapeHtml(item.name) + '</h1><p>' + escapeHtml(item.from + " → " + item.to) + '</p>' +
     '<p><strong>' + escapeHtml(item.change) + '</strong> · ' + escapeHtml(item.impact) + '</p></header>' +
+    (item.sample ? "" : '<button type="button" class="action" data-live-train="' + escapeHtml(item.number) +
+      '" data-live-day="' + escapeHtml(item.journeyDate) + '" aria-haspopup="dialog">Live train status</button>') +
     '<dl>' + renderJourneyField(item) + fields + '</dl>' +
     (item.stationTimings?.length ? renderStationTimings(item.stationTimings) : "") +
     (item.addedStops?.length ? renderTimetable(item.addedStops, true) : "") +
@@ -62,6 +64,9 @@ export function termsPage(template: Response) {
         we send the train number or name to <a href="https://railgridindia.vercel.app/">RailGrid India</a>.
         Its timetable data includes the <a href="https://erail.in/">eRail</a> schedule index.
         Keep personal information, ticket numbers and PNRs out of searches and submissions.</p></section>
+      <section><h2>Live train status</h2><p>When you check live status, your browser sends the train number and
+        journey start date to <a href="https://loko.devh.in/terms">Loko</a>. Its reports can arrive after the train has moved.
+        A railway bulletin explains a published service change. For the cause of a stop during your journey, ask train or station staff.</p></section>
       <section><h2>Contributing notices</h2><p>Only share information you have permission to publish.
         Include the affected journeys and source where possible. By submitting a notice you allow RailRelay
         to format, display, correct and remove it. Please don’t submit misleading information or interfere with the service.</p></section>

@@ -297,6 +297,31 @@ footer svg, .sheet a svg { width: 15px; height: 15px }
   overscroll-behavior: contain;
 }
 .compact-sheet { width: min(100% - 32px, 410px) }
+.live-trigger { margin: 12px 0 }
+.live-body, #liveForm, .live-bulletins { display: grid; gap: 9px }
+.live-body { gap: 16px; font-size: 14px }
+.live-date { display: grid; gap: 5px; font-weight: 650 }
+.live-date input {
+  min-height: 44px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  font-size: 16px;
+}
+#live-date-hint, .live-result small { color: var(--muted) }
+#liveCheck { justify-self: start }
+#liveCheck:disabled { opacity: .65; cursor: wait }
+.live-result { display: grid; gap: 4px; padding: 12px; border-radius: 12px; background: var(--paper) }
+.live-result:empty { display: none }
+.live-result strong, .live-bulletins h3 { font-size: 15px }
+.live-bulletins { padding-top: 12px; border-top: 1px solid var(--line) }
+.live-bulletins ul { margin: 0; padding-left: 18px; display: grid; gap: 8px }
+.live-bulletins li a { margin-top: 3px; display: inline-block }
+.live-sources { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13px }
+.live-sources a { display: inline-flex; align-items: center; gap: 3px; min-height: 36px }
 .sheet::backdrop { background: #06172958; backdrop-filter: blur(4px) }
 .sheet-head {
   position: sticky;

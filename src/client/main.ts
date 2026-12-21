@@ -1,10 +1,11 @@
 import "./style.css";
 import { journeyCalendar, validJourneyDate } from "./calendar.ts";
 import { clearSchedule, showSchedule } from "./schedule.ts";
+import { liveStatus, todayInIndia } from "./live-status.ts";
 import {
   TrainFront, Search, MapPin, Info, CalendarDays, ChevronDown, ChevronRight,
   CalendarClock, Clock3, Route, CircleX, Ticket, X, ArrowUpRight, ArrowRight, Copy,
-  Check, ChevronLeft, List, SlidersHorizontal, createElement, type IconNode,
+  Check, ChevronLeft, List, SlidersHorizontal, Activity, createElement, type IconNode,
 } from "lucide";
 import { renderStationTimings, renderTimetable } from "../shared/timetable.ts";
 import { renderJourneyField } from "../shared/journey-field.ts";
@@ -14,7 +15,7 @@ import { statuses, type Feed, type PublishedNotice, type Status } from "../share
 const icons: Record<string, IconNode> = {
   pin: MapPin, info: Info, front: TrainFront,
   calendar: CalendarDays, down: ChevronDown, search: Search,
-  x: X, left: ChevronLeft, right: ChevronRight, external: ArrowUpRight, sliders: SlidersHorizontal,
+  x: X, left: ChevronLeft, right: ChevronRight, external: ArrowUpRight, sliders: SlidersHorizontal, activity: Activity,
 };
 const statusIcons: Record<Status, IconNode> = {
   Rescheduled: CalendarClock, Delayed: Clock3, Diverted: Route, Cancelled: CircleX, Special: Ticket,
@@ -33,6 +34,7 @@ function addIcons(parent: ParentNode) {
   });
 }
 addIcons(document);
+liveStatus();
 
 const query = document.querySelector<HTMLInputElement>("#query")!;
 const dateButton = document.querySelector<HTMLButtonElement>("#dateButton")!;
@@ -52,7 +54,7 @@ const modalTitle = document.querySelector<HTMLElement>("#modal-title")!;
 const card = document.querySelector<HTMLTemplateElement>("#card")!;
 const feedViews = [[activeView, false], [archiveView, true]] as const;
 const dayFormat = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-const indiaDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" });
+const liveLookup = document.querySelector<HTMLButtonElement>("#liveLookup");
 
 function renderRoute(item: PublishedNotice, heading: HTMLElement) {
   const destination = document.createElement("span");
@@ -148,6 +150,16 @@ function showNotice(item: PublishedNotice) {
     impact.append(reason);
   }
   body.replaceChildren(heading, route, name, impact);
+  if (!item.sample) {
+    const live = document.createElement("button");
+    live.type = "button";
+    live.className = "action";
+    live.dataset.liveTrain = item.number;
+    live.dataset.liveDay = journeyDate || item.journeyDate;
+    live.setAttribute("aria-haspopup", "dialog");
+    live.append(icon(Activity), "Live train status");
+    body.append(live);
+  }
   const info = document.createElement("dl");
   function field(label: string, value?: string) {
     if (!value) return;
@@ -396,6 +408,13 @@ async function load(mode: "first" | "append" | "refresh" = "first") {
   request = new AbortController();
   const { signal } = request;
   const params = currentFilters();
+  if (liveLookup) {
+    const train = params.get("q") || "";
+    liveLookup.hidden = !/^\d{5}$/.test(train);
+    liveLookup.dataset.liveTrain = train;
+    liveLookup.dataset.liveDay = journeyDate;
+    liveLookup.querySelector("span")!.textContent = "Live status for " + train;
+  }
   const active = params.size > 0;
   reset.hidden = !active;
   reset.querySelector("span")!.textContent = selected && !params.has("q") && !journeyDate ? selected : "Clear filters";
@@ -534,7 +553,7 @@ if (feed) {
     journeyDate = value;
     applyFilters();
   });
-  dateButton.onclick = () => openCalendar(journeyDate, feedDay || indiaDate.format(new Date()));
+  dateButton.onclick = () => openCalendar(journeyDate, feedDay || todayInIndia());
   reset.onclick = clearFilters;
   more.onclick = () => load("append");
 }

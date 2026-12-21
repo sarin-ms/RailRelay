@@ -62,6 +62,9 @@
           <span id="sample" hidden>Sample notices</span>
           <button type="button" id="reset" hidden><span>Clear filters</span><i data-icon="x"></i></button>
         </div>
+        <button type="button" id="liveLookup" class="action live-trigger" aria-haspopup="dialog" hidden>
+          <i data-icon="activity"></i><span>Live train status</span>
+        </button>
         <div id="feedback" role="status" aria-live="polite">Loading notices…</div>
         <section id="schedule" aria-live="polite" hidden></section>
         <div id="feed"></div>
@@ -79,6 +82,31 @@
         <form method="dialog"><button class="close" aria-label="Close"><i data-icon="x"></i></button></form>
       </div>
       <div id="modalBody" class="sheet-body"></div>
+    </dialog>
+    <dialog id="liveDialog" class="sheet compact-sheet" aria-labelledby="live-title">
+      <div class="sheet-head">
+        <h2 id="live-title">Live train status</h2>
+        <form method="dialog"><button class="close" aria-label="Close live train status"><i data-icon="x"></i></button></form>
+      </div>
+      <div class="sheet-body live-body">
+        <form id="liveForm">
+          <div class="live-date">
+            <label for="liveDate">Journey start date</label>
+            <input type="date" id="liveDate" required aria-describedby="live-date-hint">
+          </div>
+          <p id="live-date-hint">Use the date the train left its first station, even if you boarded after midnight.</p>
+          <button type="submit" class="action" id="liveCheck">Check status</button>
+        </form>
+        <div id="liveResult" class="live-result" role="status"></div>
+        <section id="liveBulletins" class="live-bulletins" aria-labelledby="live-bulletins-title" hidden>
+          <h3 id="live-bulletins-title">Railway bulletins for this journey</h3>
+          <div id="liveReasons" aria-live="polite"></div>
+        </section>
+        <div class="live-sources">
+          <a href="https://loko.devh.in/" target="_blank" rel="noopener">Live data by Loko <i data-icon="external"></i></a>
+          <a href="https://enquiry.indianrail.gov.in/ntes/" target="_blank" rel="noopener">Check NTES <i data-icon="external"></i></a>
+        </div>
+      </div>
     </dialog>
     <dialog id="filterDialog" class="sheet compact-sheet" aria-labelledby="filter-title">
       <div class="sheet-head">
